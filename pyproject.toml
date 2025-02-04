@@ -1,0 +1,34 @@
+[project]
+name = "aws-cost-analysis"
+version = "0.1.0"
+description = "AWS cost analysis and security tools"
+authors = [{name = "Your Name", email = "you@example.com"}]
+dependencies = [
+    "boto3>=1.26.0",
+    "click>=8.1.0",
+    "pandas>=2.0.0",
+    "plotly>=5.13.0",
+    "tabulate>=0.9.0",
+    "fastapi>=0.109.0",
+    "uvicorn>=0.25.0",
+    "mcp>=0.1.0",  # Add MCP dependency
+]
+
+[project.scripts]
+aws-costs = "aws_cost_analysis.cli:cli"
+aws-cost-server = "aws_cost_analysis.server:start_server"
+aws-cost-mcp = "aws_cost_analysis.mcp:run_mcp_server"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.ruff]
+select = ["E", "F", "B", "W", "I", "N"]
+ignore = []
+line-length = 88
+target-version = "py312"
+
+[tool.black]
+line-length = 88
+target-version = ["py312"]
