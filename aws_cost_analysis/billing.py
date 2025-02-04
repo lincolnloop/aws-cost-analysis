@@ -72,8 +72,10 @@ def time_period_month_range(start_months_ago: int = 6, end_months_ago: int = 0) 
         Dict with Start and End dates formatted for AWS Cost Explorer
     """
     today = date.today()
-    start_date = today.replace(day=1) - relativedelta(months=start_months_ago)
-    end_date = today.replace(day=1) - relativedelta(months=end_months_ago)
+    # Start from first day of month that many months ago
+    start_date = (today.replace(day=1) - relativedelta(months=start_months_ago))
+    # End at first day of current month
+    end_date = (today.replace(day=1))
     
     return {
         "Start": start_date.strftime("%Y-%m-%d"),

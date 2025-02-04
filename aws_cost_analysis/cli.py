@@ -20,6 +20,7 @@ from . import cost_analysis as ca, cost_alerts
 
 DEFAULT_OUTPUT_DIR = Path("cost_reports")
 
+
 class OutputFormat(StrEnum):
     JSON = auto()
     CSV = auto()
@@ -41,9 +42,6 @@ class CliConfig:
         profile_dir.mkdir(exist_ok=True)
         return profile_dir
 
-def get_timestamped_path(base_path: Path, prefix: str) -> Path:
-    """Create timestamped path for outputs."""
-    return base_path / f"{prefix}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
 
 @click.group()
 @click.option(
@@ -57,6 +55,11 @@ def cli(ctx: click.Context, output_dir: Path) -> None:
     """Analyze AWS costs across accounts and services."""
     ctx.ensure_object(dict)
     ctx.obj["config"] = CliConfig.create(output_dir)
+    
+def get_timestamped_path(base_path: Path, prefix: str) -> Path:
+    """Create timestamped path for outputs."""
+    return base_path / f"{prefix}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+
 
 @cli.command()
 @click.option("--months", default=2, help="Months of history to analyze")
@@ -85,17 +88,11 @@ def analyze_accounts(ctx: click.Context, months: int, format: str, table: bool) 
     profile_dir = config.get_profile_dir()
     base_path = get_timestamped_path(profile_dir, f"account_costs_{months}m")
 
-    # Create graph figure based on raw data
-    fig = ca.create_cost_bar_graph(df.rename(columns={
-        "month": "Month",
-        "key": "Key",
-        "cost": "UnblendedCost"
-    }))
-
     match format:
         case OutputFormat.HTML.value:
             df.to_html(f"{base_path}_raw.html")
             pivot.to_html(f"{base_path}_pivot.html")
+            fig = ca.create_cost_bar_graph(df)
             fig.write_html(str(base_path.with_suffix(".html")))
         case OutputFormat.JSON.value:
             df.to_json(f"{base_path}_raw.json", orient="records", indent=2)
@@ -104,7 +101,125 @@ def analyze_accounts(ctx: click.Context, months: int, format: str, table: bool) 
             df.to_csv(f"{base_path}_raw.csv", index=False)
             pivot.to_csv(f"{base_path}_pivot.csv", index=False)
 
-# [Keep all other command functions the same...]
+
+@cli.command()
+@click.option("--months", default=2, help="Months of history to analyze")
+@click.option(
+    "--format",
+    type=click.Choice([f.value for f in OutputFormat]),
+    default=OutputFormat.JSON.value,
+    help="Output format",
+)
+@click.option(
+    "--table",
+    is_flag=True,
+    help="Display results in terminal as table",
+)
+@click.pass_context
+def analyze_services(ctx: click.Context, months: int, format: str, table: bool) -> None:
+    """Analyze costs across AWS services."""
+    df, pivot = ca.analyze_service_costs(months)
+    
+    if table:
+        click.echo("\nService Cost Analysis:\n")
+        click.echo(tabulate(pivot, headers="keys", tablefmt="psql", showindex=False))
+        click.echo()
+    
+    config = ctx.obj["config"]
+    profile_dir = config.get_profile_dir()
+    base_path = get_timestamped_path(profile_dir, f"service_costs_{months}m")
+    
+    match format:
+        case OutputFormat.HTML.value:
+            df.to_html(f"{base_path}_raw.html")
+            pivot.to_html(f"{base_path}_pivot.html")
+            fig = ca.create_cost_bar_graph(df)
+            fig.write_html(str(base_path.with_suffix(".html")))
+        case OutputFormat.JSON.value:
+            df.to_json(f"{base_path}_raw.json", orient="records", indent=2)
+            pivot.to_json(f"{base_path}_pivot.json", orient="records", indent=2)
+        case OutputFormat.CSV.value:
+            df.to_csv(f"{base_path}_raw.csv", index=False)
+            pivot.to_csv(f"{base_path}_pivot.csv", index=False)
+
+
+@cli.command()
+@click.option(
+    "--amount",
+    default=10.0,
+    help="Minimum dollar change to alert on",
+    type=float,
+)
+@click.option(
+    "--percent",
+    default=10.0,
+    help="Minimum percent change to alert on",
+    type=float,
+)
+@click.pass_context
+def analyze_alerts(
+    ctx: click.Context,
+    amount: float,
+    percent: float,
+) -> None:
+    """Analyze recent cost data for concerning changes."""
+    _, service_pivot = ca.analyze_service_costs(months=2)
+    alerts = cost_alerts.analyze_cost_changes(
+        service_pivot,
+        threshold_amount=amount,
+        threshold_percent=percent,
+    )
+    
+    if not alerts:
+        click.echo("No significant cost changes found.")
+        return
+        
+    click.echo(f"\nFound {len(alerts)} significant cost changes:\n")
+    for alert in alerts:
+        click.echo(f"- {cost_alerts.format_alert(alert)}")
+
+
+@cli.command()
+@click.argument('service')
+@click.option("--months", default=2, help="Months of history to analyze")
+@click.option(
+    "--format",
+    type=click.Choice([f.value for f in OutputFormat]),
+    default=OutputFormat.JSON.value,
+    help="Output format",
+)
+@click.option(
+    "--table",
+    is_flag=True,
+    help="Display results in terminal as table",
+)
+@click.pass_context
+def analyze_usage(ctx: click.Context, service: str, months: int, format: str, table: bool) -> None:
+    """Analyze usage costs for a specific service (e.g. 'Amazon RDS')."""
+    df, pivot = ca.analyze_service_usage(service, months)
+    
+    if table:
+        click.echo(f"\n{service} Usage Cost Analysis:\n")
+        click.echo(tabulate(pivot, headers="keys", tablefmt="psql", showindex=False))
+        click.echo()
+    
+    config = ctx.obj["config"]
+    profile_dir = config.get_profile_dir()
+    base_path = get_timestamped_path(profile_dir, f"{service.lower().replace(' ', '_')}_usage_{months}m")
+
+    match format:
+        case OutputFormat.HTML.value:
+            df.to_html(f"{base_path}_raw.html")
+            pivot.to_html(f"{base_path}_pivot.html")
+            fig = ca.create_cost_bar_graph(df)
+            fig.write_html(str(base_path.with_suffix(".html")))
+        case OutputFormat.JSON.value:
+            df.to_json(f"{base_path}_raw.json", orient="records", indent=2)
+            pivot.to_json(f"{base_path}_pivot.json", orient="records", indent=2)
+        case OutputFormat.CSV.value:
+            df.to_csv(f"{base_path}_raw.csv", index=False)
+            pivot.to_csv(f"{base_path}_pivot.csv", index=False)
+
 
 if __name__ == "__main__":
     cli()
