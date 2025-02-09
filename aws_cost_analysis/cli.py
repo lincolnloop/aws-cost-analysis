@@ -164,6 +164,7 @@ def analyze_alerts(
 ) -> None:
     """Analyze recent cost data for concerning changes."""
     _, service_pivot = ca.analyze_service_costs(months=2)
+    service_pivot = service_pivot.rename(columns={"Account": "Service"})
     alerts = cost_alerts.analyze_cost_changes(
         service_pivot,
         threshold_amount=amount,
@@ -219,6 +220,59 @@ def analyze_usage(ctx: click.Context, service: str, months: int, format: str, ta
         case OutputFormat.CSV.value:
             df.to_csv(f"{base_path}_raw.csv", index=False)
             pivot.to_csv(f"{base_path}_pivot.csv", index=False)
+
+
+@cli.command()
+@click.argument('service')
+@click.option("--months", default=2, help="Months of history to analyze")
+@click.option(
+    "--format",
+    type=click.Choice([f.value for f in OutputFormat]),
+    default=OutputFormat.JSON.value,
+    help="Output format",
+)
+@click.option(
+    "--table",
+    is_flag=True,
+    help="Display results in terminal as table",
+)
+@click.pass_context
+def analyze_usage_types(ctx: click.Context, service: str, months: int, format: str, table: bool) -> None:
+    """Analyze service costs broken down by usage type (e.g. for 'EC2' or 'RDS')."""
+    df, pivot = ca.get_service_usage_breakdown(service, months)
+    
+    if table:
+        click.echo(f"\n{service} Usage Type Cost Analysis:\n")
+        click.echo(tabulate(pivot, headers="keys", tablefmt="psql", showindex=False))
+        click.echo()
+    
+    config = ctx.obj["config"]
+    profile_dir = config.get_profile_dir()
+    base_path = get_timestamped_path(profile_dir, f"{service.lower().replace(' ', '_')}_usage_types_{months}m")
+
+    match format:
+        case OutputFormat.HTML.value:
+            df.to_html(f"{base_path}_raw.html")
+            pivot.to_html(f"{base_path}_pivot.html")
+            fig = ca.create_cost_bar_graph(df)
+            fig.write_html(str(base_path.with_suffix(".html")))
+        case OutputFormat.JSON.value:
+            df.to_json(f"{base_path}_raw.json", orient="records", indent=2)
+            pivot.to_json(f"{base_path}_pivot.json", orient="records", indent=2)
+        case OutputFormat.CSV.value:
+            df.to_csv(f"{base_path}_raw.csv", index=False)
+            pivot.to_csv(f"{base_path}_pivot.csv", index=False)
+
+
+@cli.command()
+@click.pass_context
+def list_available_services(ctx: click.Context) -> None:
+    """List all AWS services that have costs in the current billing period."""
+    services = ca.list_services()
+    click.echo("\nAvailable AWS Services:\n")
+    for service in services:
+        click.echo(f"  - {service}")
+    click.echo()
 
 
 if __name__ == "__main__":

@@ -30,14 +30,47 @@ def normalize_service_name(service: str) -> str:
     Returns:
         Normalized service name
     """
-    service = service.lower()
     mappings = {
         "rds": "Amazon Relational Database Service",
         "amazon rds": "Amazon Relational Database Service",
+        "relational database service": "Amazon Relational Database Service",
+        "amazonrds": "Amazon Relational Database Service",
         "ec2": "Amazon Elastic Compute Cloud - Compute",
+        "elastic compute cloud": "Amazon Elastic Compute Cloud - Compute",
+        "amazonec2": "Amazon Elastic Compute Cloud - Compute",
         "s3": "Amazon Simple Storage Service",
+        "simple storage service": "Amazon Simple Storage Service",
+        "amazons3": "Amazon Simple Storage Service",
+        "ecs": "Amazon Elastic Container Service",
+        "elastic container service": "Amazon Elastic Container Service",
+        "amazonecs": "Amazon Elastic Container Service",
+        "fargate": "Amazon Elastic Container Service",
+        "cloudwatch": "AmazonCloudWatch",
+        "amazon cloudwatch": "AmazonCloudWatch",
+        "amazoncloudwatch": "AmazonCloudWatch",
+        "cloudwatchevents": "CloudWatch Events",
+        "events": "CloudWatch Events",
+        "dynamodb": "Amazon DynamoDB",
+        "amazondynamodb": "Amazon DynamoDB",
+        "lambda": "AWS Lambda",
+        "awslambda": "AWS Lambda",
+        "sns": "Amazon Simple Notification Service",
+        "simple notification service": "Amazon Simple Notification Service",
+        "amazonsns": "Amazon Simple Notification Service",
+        "sqs": "Amazon Simple Queue Service",
+        "simple queue service": "Amazon Simple Queue Service",
+        "amazonsqs": "Amazon Simple Queue Service",
+        "vpc": "Amazon Virtual Private Cloud",
+        "virtual private cloud": "Amazon Virtual Private Cloud",
+        "amazonvpc": "Amazon Virtual Private Cloud",
+        "ecr": "Amazon EC2 Container Registry (ECR)",
+        "container registry": "Amazon EC2 Container Registry (ECR)",
+        "amazonecr": "Amazon EC2 Container Registry (ECR)",
     }
-    return mappings.get(service, service)
+    # Remove spaces, convert to lowercase, and remove any 'aws' or 'amazon' prefix
+    lookup = service.lower().replace(" ", "")
+    lookup = lookup.replace("aws", "").replace("amazon", "")
+    return mappings.get(lookup, service)
 
 
 def create_cost_bar_graph(df: pd.DataFrame) -> px.bar:
@@ -73,29 +106,24 @@ def get_account_name() -> str:
     )["Account"]["Name"]
 
 
-def get_costs_by_dimension(
-    dimension: str,
-    months: int = 2,
-    granularity: str = "MONTHLY",
-) -> List[Dict[str, Any]]:
-    """Get cost data grouped by a specific dimension.
+def get_costs_by_dimension(dimension: str, months: int = 12) -> List[Dict]:
+    """Get costs grouped by the specified dimension."""
+    client = boto3.client('ce')
     
-    Args:
-        dimension: Cost dimension to group by (e.g. LINKED_ACCOUNT, SERVICE)
-        months: Number of months of history to retrieve
-        granularity: Time granularity for the data
-        
-    Returns:
-        List of cost data results by time period
-    """
-    kwargs = {
-        "TimePeriod": time_period_month_range(start_months_ago=months, end_months_ago=0),
-        "Granularity": granularity,
-        "Metrics": ["UnblendedCost"],
-        "GroupBy": [{"Type": "DIMENSION", "Key": dimension}],
-    }
-    results = CostExplorerClient.get_cost_and_usage(**kwargs)["ResultsByTime"]
-    return results
+    end_date = datetime.datetime.now()
+    start_date = end_date - datetime.timedelta(days=30 * months)
+    
+    response = client.get_cost_and_usage(
+        TimePeriod={
+            'Start': start_date.strftime('%Y-%m-%d'),
+            'End': end_date.strftime('%Y-%m-%d')
+        },
+        Granularity='MONTHLY',
+        Metrics=['UnblendedCost'],
+        GroupBy=[{'Type': 'DIMENSION', 'Key': dimension}]
+    )
+    
+    return response['ResultsByTime']
 
 
 def get_account_names() -> dict[str, str]:
@@ -127,8 +155,11 @@ def create_cost_dataframe(results_by_time: List[Dict[str, Any]], combine_keys: b
     Returns:
         DataFrame with columns: Month, Key, UnblendedCost
     """
+    # Initialize empty DataFrame with correct columns if no results
+    if not results_by_time or not any(result.get('Groups', []) for result in results_by_time):
+        return pd.DataFrame(columns=['month', 'key', 'cost'])
+    
     data = []
-    print("Debug first result:", json.dumps(results_by_time[0], indent=2) if results_by_time else "No results")
     for result in results_by_time:
         month = datetime.datetime.strptime(
             result["TimePeriod"]["Start"], "%Y-%m-%d"
@@ -145,12 +176,13 @@ def create_cost_dataframe(results_by_time: List[Dict[str, Any]], combine_keys: b
                 key = group["Keys"][0]
                 
             data.append({
-                "month": month,  # lowercase to match DataFrame conventions
-                "key": key,
+                "month": month,
+                "key": key.replace("USW2-", ""),  # Clean up usage type names
                 "cost": cost
             })
     
-    return pd.DataFrame(data)
+    df = pd.DataFrame(data)
+    return df if not df.empty else pd.DataFrame(columns=['month', 'key', 'cost'])
 
 
 def create_cost_pivot(df: pd.DataFrame) -> pd.DataFrame:
@@ -162,9 +194,12 @@ def create_cost_pivot(df: pd.DataFrame) -> pd.DataFrame:
     Returns:
         Pivot table with cost comparisons
     """
+    if df.empty:
+        return pd.DataFrame(columns=["Account", "No data available"])
+        
+    # First aggregate any duplicate entries
+    df = df.groupby(['key', 'month'])['cost'].sum().reset_index()
     pivot_df = df.pivot(index="key", columns="month", values="cost")
-    if pivot_df.empty:
-        raise ValueError("No data to pivot")
         
     # Get the most recent months we have data for
     months = sorted(df['month'].unique())
@@ -276,7 +311,9 @@ def analyze_service_costs(months: int = 2) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
     costs = get_costs_by_dimension("SERVICE", months)
     df = create_cost_dataframe(costs)
-    return df, create_cost_pivot(df)
+    pivot = create_cost_pivot(df)
+    pivot = pivot.rename(columns={"Account": "Service"})  # Fix column name for service costs
+    return df, pivot
 
 
 def get_service_usage_costs(service: str, months: int = 2) -> List[Dict[str, Any]]:
@@ -309,6 +346,44 @@ def get_service_usage_costs(service: str, months: int = 2) -> List[Dict[str, Any
     return results
 
 
+def get_service_usage_breakdown(service: str, months: int = 2) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Get detailed breakdown of service costs by usage type.
+    
+    Args:
+        service: Service name (e.g. 'Amazon RDS', 'EC2')
+        months: Number of months of history
+        
+    Returns:
+        Tuple of (raw DataFrame, pivot table)
+    """
+    print(f"Debug: Input service name: {service}")
+    normalized = normalize_service_name(service)
+    print(f"Debug: Normalized service name: {normalized}")
+    
+    # Print out start and end dates for debugging
+    time_period = time_period_month_range(start_months_ago=months, end_months_ago=0)
+    print(f"Debug: Time period: {time_period}")
+    
+    kwargs = {
+        "TimePeriod": time_period_month_range(start_months_ago=months, end_months_ago=0),
+        "Granularity": "MONTHLY",
+        "Metrics": ["UnblendedCost"],
+        "GroupBy": [
+            {"Type": "DIMENSION", "Key": "USAGE_TYPE"},
+        ],
+        "Filter": {
+            "Dimensions": {
+                "Key": "SERVICE",
+                "Values": [normalized]
+            }
+        }
+    }
+    
+    results = CostExplorerClient.get_cost_and_usage(**kwargs)["ResultsByTime"]
+    df = create_cost_dataframe(results)
+    return df, create_cost_pivot(df)
+
+
 def list_services(months: int = 1) -> List[str]:
     """List all AWS services with costs in the given period.
     
@@ -320,7 +395,9 @@ def list_services(months: int = 1) -> List[str]:
     """
     results = get_costs_by_dimension("SERVICE", months=months)
     services = set()
+    print("Debug: Listing services - results from AWS:")
     for period in results:
+        print(json.dumps(period, indent=2))
         for group in period["Groups"]:
             services.add(group["Keys"][0])
     return sorted(services)
