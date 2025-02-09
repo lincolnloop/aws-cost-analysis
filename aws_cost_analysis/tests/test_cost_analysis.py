@@ -1,0 +1,160 @@
+import pytest
+import pandas as pd
+from datetime import datetime, timedelta
+from unittest.mock import Mock, patch
+from aws_cost_analysis.cost_analysis import (
+    normalize_service_name,
+    create_cost_dataframe,
+    create_cost_pivot,
+    format_currency,
+    format_percent,
+    get_costs_by_dimension
+)
+
+# Test data fixtures
+@pytest.fixture
+def sample_cost_results():
+    return [
+        {
+            "TimePeriod": {"Start": "2024-01-01", "End": "2024-02-01"},
+            "Groups": [
+                {
+                    "Keys": ["AWS Lambda"],
+                    "Metrics": {"UnblendedCost": {"Amount": "100.50", "Unit": "USD"}}
+                },
+                {
+                    "Keys": ["Amazon S3"],
+                    "Metrics": {"UnblendedCost": {"Amount": "50.25", "Unit": "USD"}}
+                }
+            ]
+        },
+        {
+            "TimePeriod": {"Start": "2024-02-01", "End": "2024-03-01"},
+            "Groups": [
+                {
+                    "Keys": ["AWS Lambda"],
+                    "Metrics": {"UnblendedCost": {"Amount": "120.75", "Unit": "USD"}}
+                },
+                {
+                    "Keys": ["Amazon S3"],
+                    "Metrics": {"UnblendedCost": {"Amount": "45.25", "Unit": "USD"}}
+                }
+            ]
+        }
+    ]
+
+@pytest.fixture
+def sample_dataframe():
+    return pd.DataFrame({
+        'month': ['2024-01', '2024-01', '2024-02', '2024-02'],
+        'key': ['AWS Lambda', 'Amazon S3', 'AWS Lambda', 'Amazon S3'],
+        'cost': [100.50, 50.25, 120.75, 45.25]
+    })
+
+class TestNormalizeServiceName:
+    @pytest.mark.parametrize("input_name,expected", [
+        ("rds", "Amazon Relational Database Service"),
+        ("ec2", "Amazon Elastic Compute Cloud - Compute"),
+        ("s3", "Amazon Simple Storage Service"),
+        ("lambda", "AWS Lambda"),
+        ("unknown_service", "unknown_service"),
+        ("RDS", "Amazon Relational Database Service"),
+        ("Amazon RDS", "Amazon Relational Database Service"),
+    ])
+    def test_normalize_service_name(self, input_name, expected):
+        assert normalize_service_name(input_name) == expected
+
+class TestCreateCostDataframe:
+    def test_create_cost_dataframe(self, sample_cost_results):
+        df = create_cost_dataframe(sample_cost_results)
+        
+        assert len(df) == 4
+        assert list(df.columns) == ['month', 'key', 'cost']
+        assert df['month'].iloc[0] == '2024-01'
+        assert df['cost'].sum() == pytest.approx(316.75)
+
+    def test_create_cost_dataframe_empty(self):
+        df = create_cost_dataframe([])
+        assert len(df) == 0
+        assert list(df.columns) == ['month', 'key', 'cost']
+
+    def test_create_cost_dataframe_with_negligible_costs(self):
+        results = [{
+            "TimePeriod": {"Start": "2024-01-01", "End": "2024-02-01"},
+            "Groups": [
+                {
+                    "Keys": ["AWS Lambda"],
+                    "Metrics": {"UnblendedCost": {"Amount": "0.0000001", "Unit": "USD"}}
+                }
+            ]
+        }]
+        df = create_cost_dataframe(results)
+        assert len(df) == 0
+
+class TestCreateCostPivot:
+    def test_create_cost_pivot(self, sample_dataframe):
+        pivot_df = create_cost_pivot(sample_dataframe)
+        
+        assert 'Account' in pivot_df.columns
+        assert '+/- $' in pivot_df.columns
+        assert '+/- %' in pivot_df.columns
+        assert len(pivot_df) == 2  # Two services
+
+    def test_create_cost_pivot_empty(self):
+        empty_df = pd.DataFrame(columns=['month', 'key', 'cost'])
+        pivot_df = create_cost_pivot(empty_df)
+        assert 'Account' in pivot_df.columns
+        assert 'No data available' in pivot_df.columns
+
+class TestFormatting:
+    @pytest.mark.parametrize("input_val,expected", [
+        (100.50, "$100.50"),
+        (0, "$0.00"),
+        (1000.999, "$1,001.00"),
+        (None, "-"),
+        ("-", "-"),
+    ])
+    def test_format_currency(self, input_val, expected):
+        assert format_currency(input_val) == expected
+
+    @pytest.mark.parametrize("input_val,expected", [
+        (10.0, "10%"),
+        (0, "0%"),
+        (-5.0, "-5%"),
+        (None, "-"),
+        ("-", "-"),
+    ])
+    def test_format_percent(self, input_val, expected):
+        assert format_percent(input_val) == expected
+
+class TestAWSIntegration:
+    @patch('aws_cost_analysis.cost_analysis.boto3.client')
+    def test_get_costs_by_dimension(self, mock_boto3_client):
+        # Create mock client
+        mock_ce = Mock()
+        mock_boto3_client.return_value = mock_ce
+
+        # Set up mock response
+        mock_ce.get_cost_and_usage.return_value = {
+            "ResultsByTime": [
+                {
+                    "TimePeriod": {"Start": "2024-01-01", "End": "2024-02-01"},
+                    "Groups": []
+                }
+            ]
+        }
+
+        # Call the function under test
+        get_costs_by_dimension(dimension="SERVICE", months=1)
+
+        # Verify the call
+        mock_ce.get_cost_and_usage.assert_called_once()
+
+        # Additional assertions for the call parameters
+        call_args = mock_ce.get_cost_and_usage.call_args[1]
+        assert call_args["Granularity"] == "MONTHLY"
+        assert call_args["Metrics"] == ["UnblendedCost"]
+        assert "GroupBy" in call_args
+        assert len(call_args["GroupBy"]) == 1
+        assert call_args["GroupBy"][0]["Type"] == "DIMENSION"
+        assert call_args["GroupBy"][0]["Key"] == "SERVICE" 
