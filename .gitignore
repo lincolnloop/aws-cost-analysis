@@ -52,4 +52,7 @@ coverage.xml
 
 # Logs
 *.log
-logs/ 
+logs/
+
+# Cost Reports
+cost_reports/ 
