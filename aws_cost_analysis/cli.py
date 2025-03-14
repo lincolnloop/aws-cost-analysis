@@ -25,6 +25,7 @@ class OutputFormat(StrEnum):
     JSON = auto()
     CSV = auto()
     HTML = auto()
+    TSV = auto()
     
 @dataclass(frozen=True, slots=True)
 class CliConfig:
@@ -74,12 +75,24 @@ def get_timestamped_path(base_path: Path, prefix: str) -> Path:
     is_flag=True,
     help="Display results in terminal as table",
 )
+@click.option(
+    "--sheets",
+    is_flag=True,
+    help="Display results in terminal in a sheets-friendly comma-separated format",
+)
+@click.option(
+    "--include-current",
+    is_flag=True,
+    help="Include current month in analysis",
+)
 @click.pass_context
-def analyze_accounts(ctx: click.Context, months: int, format: str, table: bool) -> None:
+def analyze_accounts(ctx: click.Context, months: int, format: str, table: bool, sheets: bool, include_current: bool) -> None:
     """Analyze costs across AWS accounts."""
-    df, pivot = ca.analyze_account_costs(months)
+    df, pivot = ca.analyze_account_costs(months, include_current=include_current)
     
-    if table:
+    if sheets:
+        click.echo(pivot.to_csv(index=False))
+    elif table:
         click.echo("\nAccount Cost Analysis:\n")
         click.echo(tabulate(pivot, headers="keys", tablefmt="psql", showindex=False))
         click.echo()
@@ -100,6 +113,9 @@ def analyze_accounts(ctx: click.Context, months: int, format: str, table: bool) 
         case OutputFormat.CSV.value:
             df.to_csv(f"{base_path}_raw.csv", index=False)
             pivot.to_csv(f"{base_path}_pivot.csv", index=False)
+        case OutputFormat.TSV.value:
+            df.to_csv(f"{base_path}_raw.tsv", index=False, sep='\t')
+            pivot.to_csv(f"{base_path}_pivot.tsv", index=False, sep='\t')
 
 
 @cli.command()
@@ -115,10 +131,15 @@ def analyze_accounts(ctx: click.Context, months: int, format: str, table: bool) 
     is_flag=True,
     help="Display results in terminal as table",
 )
+@click.option(
+    "--include-current",
+    is_flag=True,
+    help="Include current month in analysis",
+)
 @click.pass_context
-def analyze_services(ctx: click.Context, months: int, format: str, table: bool) -> None:
+def analyze_services(ctx: click.Context, months: int, format: str, table: bool, include_current: bool) -> None:
     """Analyze costs across AWS services."""
-    df, pivot = ca.analyze_service_costs(months)
+    df, pivot = ca.analyze_service_costs(months=months, include_current=include_current)
     
     if table:
         click.echo("\nService Cost Analysis:\n")
@@ -141,6 +162,9 @@ def analyze_services(ctx: click.Context, months: int, format: str, table: bool) 
         case OutputFormat.CSV.value:
             df.to_csv(f"{base_path}_raw.csv", index=False)
             pivot.to_csv(f"{base_path}_pivot.csv", index=False)
+        case OutputFormat.TSV.value:
+            df.to_csv(f"{base_path}_raw.tsv", index=False, sep='\t')
+            pivot.to_csv(f"{base_path}_pivot.tsv", index=False, sep='\t')
 
 
 @cli.command()
@@ -194,10 +218,15 @@ def analyze_alerts(
     is_flag=True,
     help="Display results in terminal as table",
 )
+@click.option(
+    "--include-current",
+    is_flag=True,
+    help="Include current month in analysis",
+)
 @click.pass_context
-def analyze_usage(ctx: click.Context, service: str, months: int, format: str, table: bool) -> None:
+def analyze_usage(ctx: click.Context, service: str, months: int, format: str, table: bool, include_current: bool) -> None:
     """Analyze usage costs for a specific service (e.g. 'Amazon RDS')."""
-    df, pivot = ca.analyze_service_usage(service, months)
+    df, pivot = ca.analyze_service_usage(service, months, include_current=include_current)
     
     if table:
         click.echo(f"\n{service} Usage Cost Analysis:\n")
@@ -220,6 +249,9 @@ def analyze_usage(ctx: click.Context, service: str, months: int, format: str, ta
         case OutputFormat.CSV.value:
             df.to_csv(f"{base_path}_raw.csv", index=False)
             pivot.to_csv(f"{base_path}_pivot.csv", index=False)
+        case OutputFormat.TSV.value:
+            df.to_csv(f"{base_path}_raw.tsv", index=False, sep='\t')
+            pivot.to_csv(f"{base_path}_pivot.tsv", index=False, sep='\t')
 
 
 @cli.command()
@@ -236,10 +268,15 @@ def analyze_usage(ctx: click.Context, service: str, months: int, format: str, ta
     is_flag=True,
     help="Display results in terminal as table",
 )
+@click.option(
+    "--include-current",
+    is_flag=True,
+    help="Include current month in analysis",
+)
 @click.pass_context
-def analyze_usage_types(ctx: click.Context, service: str, months: int, format: str, table: bool) -> None:
+def analyze_usage_types(ctx: click.Context, service: str, months: int, format: str, table: bool, include_current: bool) -> None:
     """Analyze service costs broken down by usage type (e.g. for 'EC2' or 'RDS')."""
-    df, pivot = ca.get_service_usage_breakdown(service, months)
+    df, pivot = ca.get_service_usage_breakdown(service, months, include_current=include_current)
     
     if table:
         click.echo(f"\n{service} Usage Type Cost Analysis:\n")
@@ -262,6 +299,9 @@ def analyze_usage_types(ctx: click.Context, service: str, months: int, format: s
         case OutputFormat.CSV.value:
             df.to_csv(f"{base_path}_raw.csv", index=False)
             pivot.to_csv(f"{base_path}_pivot.csv", index=False)
+        case OutputFormat.TSV.value:
+            df.to_csv(f"{base_path}_raw.tsv", index=False, sep='\t')
+            pivot.to_csv(f"{base_path}_pivot.tsv", index=False, sep='\t')
 
 
 @cli.command()

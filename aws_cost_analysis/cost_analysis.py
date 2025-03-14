@@ -106,22 +106,72 @@ def get_account_name() -> str:
     )["Account"]["Name"]
 
 
-def get_costs_by_dimension(dimension: str, months: int = 12) -> List[Dict]:
+def time_period_month_range(
+    start_months_ago: int = 2,
+    *,
+    include_current: bool = False,
+    end_months_ago: int = 0
+) -> Dict[str, str]:
+    """Calculate time period for AWS Cost Explorer queries."""
+    today = datetime.datetime.today()
+    print(f"Debug: Today's date: {today}")
+    
+    if include_current:
+        end_date = today
+        print(f"Debug: Including current month, end_date: {end_date}")
+    else:
+        # Get first day of current month
+        current_month_start = today.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        print(f"Debug: First day of current month: {current_month_start}")
+        
+        # Get first day of previous month
+        prev_month_start = current_month_start - relativedelta(months=1)
+        prev_month_start = prev_month_start.replace(hour=0, minute=0, second=0, microsecond=0)
+        print(f"Debug: First day of previous month: {prev_month_start}")
+        
+        # Get first day of next month and use that as the end date
+        end_date = prev_month_start + relativedelta(months=1)
+        end_date = end_date.replace(hour=0, minute=0, second=0, microsecond=0)
+        print(f"Debug: End date (first day of next month): {end_date}")
+    
+    # Start at first day of month N months ago
+    start_month = end_date - relativedelta(months=start_months_ago)
+    start_date = start_month.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    print(f"Debug: Start date: {start_date}")
+    print(f"Debug: Final time period: {start_date.strftime('%Y-%m-%d %H:%M:%S')} to {end_date.strftime('%Y-%m-%d %H:%M:%S')}")
+    
+    return {
+        "Start": start_date.strftime("%Y-%m-%d"),
+        "End": end_date.strftime("%Y-%m-%d")
+    }
+
+
+def get_costs_by_dimension(dimension: str, months: int = 2, *, include_current: bool = False) -> List[Dict]:
     """Get costs grouped by the specified dimension."""
-    client = boto3.client('ce')
+    time_period = time_period_month_range(
+        start_months_ago=months,
+        include_current=include_current
+    )
     
-    end_date = datetime.datetime.now()
-    start_date = end_date - datetime.timedelta(days=30 * months)
+    print(f"Debug: Querying Cost Explorer with time period: {json.dumps(time_period, indent=2)}")
     
-    response = client.get_cost_and_usage(
-        TimePeriod={
-            'Start': start_date.strftime('%Y-%m-%d'),
-            'End': end_date.strftime('%Y-%m-%d')
-        },
+    response = CostExplorerClient.get_cost_and_usage(
+        TimePeriod=time_period,
         Granularity='MONTHLY',
-        Metrics=['UnblendedCost'],
+        Metrics=[
+            'UnblendedCost',
+            'BlendedCost',
+            'AmortizedCost',
+            'NetAmortizedCost',
+            'NetUnblendedCost'
+        ],
         GroupBy=[{'Type': 'DIMENSION', 'Key': dimension}]
     )
+    
+    print(f"Debug: Cost Explorer response metrics for first group:")
+    if response['ResultsByTime'] and response['ResultsByTime'][0].get('Groups'):
+        first_group = response['ResultsByTime'][0]['Groups'][0]
+        print(json.dumps(first_group['Metrics'], indent=2))
     
     return response['ResultsByTime']
 
@@ -146,16 +196,7 @@ def get_account_names() -> dict[str, str]:
 
 
 def create_cost_dataframe(results_by_time: List[Dict[str, Any]], combine_keys: bool = False) -> pd.DataFrame:
-    """Convert Cost Explorer results into a DataFrame.
-    
-    Args:
-        results_by_time: Cost data from Cost Explorer API
-        combine_keys: If True, combine multiple keys with ':' separator
-        
-    Returns:
-        DataFrame with columns: Month, Key, UnblendedCost
-    """
-    # Initialize empty DataFrame with correct columns if no results
+    """Convert Cost Explorer results into a DataFrame."""
     if not results_by_time or not any(result.get('Groups', []) for result in results_by_time):
         return pd.DataFrame(columns=['month', 'key', 'cost'])
     
@@ -165,24 +206,39 @@ def create_cost_dataframe(results_by_time: List[Dict[str, Any]], combine_keys: b
             result["TimePeriod"]["Start"], "%Y-%m-%d"
         ).strftime("%Y-%m")
         
+        monthly_costs = {}
+        
         for group in result["Groups"]:
             cost = float(group["Metrics"]["UnblendedCost"]["Amount"])
-            if abs(cost) < 0.000001:  # Only filter truly negligible costs
-                continue
             
+            if abs(cost) < 0.01:  # Ignore costs less than 1 cent
+                continue
+                
             if combine_keys and len(group["Keys"]) > 1:
                 key = " : ".join(k for k in group["Keys"] if k != "NoInstanceType")
             else:
                 key = group["Keys"][0]
-                
+            
+            if key == "AWS Data Transfer":
+                continue  # Skip Data Transfer as a separate line item
+            
+            if key in ["AWS Fargate", "Amazon Elastic Container Service"]:
+                key = "Amazon Elastic Container Service"
+            
+            monthly_costs[key] = monthly_costs.get(key, 0) + cost
+            
+        for key, cost in monthly_costs.items():
             data.append({
                 "month": month,
-                "key": key.replace("USW2-", ""),  # Clean up usage type names
+                "key": key.replace("USW2-", ""),
                 "cost": cost
             })
     
     df = pd.DataFrame(data)
-    return df if not df.empty else pd.DataFrame(columns=['month', 'key', 'cost'])
+    if df.empty:
+        return pd.DataFrame(columns=['month', 'key', 'cost'])
+    
+    return df.groupby(['month', 'key'])['cost'].sum().reset_index()
 
 
 def create_cost_pivot(df: pd.DataFrame) -> pd.DataFrame:
@@ -234,19 +290,36 @@ def create_cost_pivot(df: pd.DataFrame) -> pd.DataFrame:
         axis=1,
     )
 
-    # Sort by percentage change before formatting
-    pivot_df = pivot_df.sort_values(by="+/- %", ascending=False, na_position="last")
+    # Sort by the most recent month's cost, highest first
+    pivot_df = pivot_df.sort_values(by=last_month, ascending=False)
 
-    # Format columns
-    # Format all month columns
+    # Add Total row
+    total_row = {
+        "Account": "Total",
+        **{month: pivot_df[month].sum() for month in all_months},
+        "+/- $": pivot_df["+/- $"].sum(),
+    }
+    # Calculate total percentage change
+    if total_row[first_month]:
+        total_row["+/- %"] = ((total_row[last_month] - total_row[first_month]) / total_row[first_month] * 100)
+    else:
+        total_row["+/- %"] = None
+
+    # Format columns before adding total
     for col in all_months:
         pivot_df[col] = pivot_df[col].apply(format_currency)
     pivot_df["+/- %"] = pivot_df["+/- %"].apply(format_percent)
     pivot_df["+/- $"] = pivot_df["+/- $"].apply(format_currency)
 
-    # Clean up
-    pivot_df = pivot_df.reset_index(drop=True)
-    
+    # Format total row values
+    for col in all_months:
+        total_row[col] = format_currency(total_row[col])
+    total_row["+/- %"] = format_percent(total_row["+/- %"])
+    total_row["+/- $"] = format_currency(total_row["+/- $"])
+
+    # Add total row to DataFrame
+    pivot_df = pd.concat([pivot_df, pd.DataFrame([total_row])], ignore_index=True)
+
     return pivot_df
 
 
@@ -279,40 +352,31 @@ def format_percent(val: Optional[float]) -> str:
 
 
 # Main analysis functions
-def analyze_account_costs(months: int = 2) -> tuple[pd.DataFrame, pd.DataFrame]:
+def analyze_account_costs(months: int = 2, *, include_current: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Analyze costs across AWS accounts.
     
     Args:
         months: Number of months of history
+        include_current: Whether to include current month
         
     Returns:
         Tuple of (raw cost DataFrame, pivot table)
     """
-    costs = get_costs_by_dimension("LINKED_ACCOUNT", months)
+    costs = get_costs_by_dimension("LINKED_ACCOUNT", months=months, include_current=include_current)
     account_names = get_account_names()
     
     df = create_cost_dataframe(costs)
-    print(f"Debug columns: {df.columns}")
-    # Keep the account ID as the key - no mapping needed
-    
     if df.empty:
         return pd.DataFrame(columns=['month', 'key', 'cost']), pd.DataFrame(columns=['key', 'cost'])
     return df, create_cost_pivot(df)
 
 
-def analyze_service_costs(months: int = 2) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Analyze costs across AWS services.
-    
-    Args:
-        months: Number of months of history
-        
-    Returns:
-        Tuple of (raw cost DataFrame, pivot table)
-    """
-    costs = get_costs_by_dimension("SERVICE", months)
+def analyze_service_costs(months: int = 2, *, include_current: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Analyze costs across AWS services."""
+    costs = get_costs_by_dimension("SERVICE", months=months, include_current=include_current)
     df = create_cost_dataframe(costs)
     pivot = create_cost_pivot(df)
-    pivot = pivot.rename(columns={"Account": "Service"})  # Fix column name for service costs
+    pivot = pivot.rename(columns={"Account": "Service"})
     return df, pivot
 
 

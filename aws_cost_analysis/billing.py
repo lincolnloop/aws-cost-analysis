@@ -5,7 +5,7 @@ from math import inf
 import boto3
 import csv
 
-from typing import Self
+from typing import Self, Dict
 
 @dataclass(frozen=True, slots=True)
 class CostData:
@@ -61,25 +61,33 @@ def previous_month(count: int) -> tuple[date, date]:
     return start_date, end_date
     
 
-def time_period_month_range(start_months_ago: int = 6, end_months_ago: int = 0) -> dict[str, str]:
-    """Get start and end dates for a range of months ago from now.
+def time_period_month_range(
+    start_months_ago: int = 2,
+    include_current: bool = False,
+) -> Dict[str, str]:
+    """Calculate time period for AWS Cost Explorer queries.
     
     Args:
-        start_months_ago: How many months back to start
-        end_months_ago: How many months back to end
-    
+        start_months_ago: Number of months to look back
+        include_current: Whether to include current month
+        
     Returns:
-        Dict with Start and End dates formatted for AWS Cost Explorer
+        Dict with Start and End dates in YYYY-MM-DD format
     """
     today = date.today()
-    # Start from first day of month that many months ago
-    start_date = (today.replace(day=1) - relativedelta(months=start_months_ago))
-    # End at first day of current month
-    end_date = (today.replace(day=1))
+    
+    if include_current:
+        end_date = today
+    else:
+        # End at last day of previous month
+        end_date = today.replace(day=1) - relativedelta(days=1)
+    
+    # Start at first day of month N months ago
+    start_date = (end_date - relativedelta(months=start_months_ago-1)).replace(day=1)
     
     return {
         "Start": start_date.strftime("%Y-%m-%d"),
-        "End": end_date.strftime("%Y-%m-%d"),
+        "End": end_date.strftime("%Y-%m-%d")
     }
 
 # Function to get the month name
