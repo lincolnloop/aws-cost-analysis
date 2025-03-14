@@ -13,6 +13,7 @@ dependencies = [
     "uvicorn>=0.25.0",
     "mcp>=0.1.0",
     "pytest>=8.3.4",
+    "termgraph>=0.5.3",
     # Add MCP dependency
 ]
 
