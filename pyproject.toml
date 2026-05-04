@@ -1,20 +1,22 @@
 [project]
 name = "aws-cost-analysis"
-version = "0.1.0"
-description = "AWS cost analysis and security tools"
-authors = [{name = "Your Name", email = "you@example.com"}]
+version = "0.2.0"
+description = "CLI, web, and MCP tools for analyzing AWS costs across accounts and services"
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [{ name = "Brendan Smith", email = "blsmth82@gmail.com" }]
+license = { text = "MIT" }
+keywords = ["aws", "cost-explorer", "billing", "finops", "mcp"]
 dependencies = [
-    "boto3>=1.26.0",
-    "click>=8.1.0",
-    "pandas>=2.0.0",
-    "plotly>=5.13.0",
-    "tabulate>=0.9.0",
-    "fastapi>=0.109.0",
-    "uvicorn>=0.25.0",
-    "mcp>=0.1.0",
-    "pytest>=8.3.4",
-    "termgraph>=0.5.3",
-    # Add MCP dependency
+    "boto3>=1.34",
+    "click>=8.1",
+    "pandas>=2.2",
+    "plotly>=5.20",
+    "tabulate>=0.9",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "mcp>=1.2",
+    "python-dateutil>=2.9",
 ]
 
 [project.scripts]
@@ -22,16 +24,41 @@ aws-costs = "aws_cost_analysis.cli:cli"
 aws-cost-server = "aws_cost_analysis.server:start_server"
 aws-cost-mcp = "aws_cost_analysis.mcp:run_mcp_server"
 
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "pytest-mock>=3.14",
+    "freezegun>=1.5",
+    "ruff>=0.6",
+    "black>=24.0",
+]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.build.targets.wheel]
+packages = ["aws_cost_analysis"]
+
 [tool.ruff]
-select = ["E", "F", "B", "W", "I", "N"]
-ignore = []
 line-length = 88
 target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "W", "I", "N", "UP"]
+ignore = []
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Query", "fastapi.Depends", "fastapi.Path", "fastapi.Header"]
 
 [tool.black]
 line-length = 88
 target-version = ["py312"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = "-v --cov=aws_cost_analysis --cov-report=term-missing"

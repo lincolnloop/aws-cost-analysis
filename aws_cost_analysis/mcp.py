@@ -1,35 +1,31 @@
 """FastMCP server for AWS Cost Analysis."""
 from __future__ import annotations
 
-from datetime import datetime
-from enum import StrEnum, auto
-from pathlib import Path
-from typing import Annotated, Optional
+from typing import Annotated
 
-from mcp.server.fastmcp import FastMCP, Context
+from mcp.server.fastmcp import Context, FastMCP
 
-from . import cost_analysis as ca
 from . import cost_alerts
+from . import cost_analysis as ca
 from .cli import OutputFormat
 
-
-class OutputFormat(StrEnum):
-    """Output formats supported by analysis tools."""
-    JSON = auto()
-    CSV = auto()
-    HTML = auto()
-
-
-# Create FastMCP server with required dependencies
 mcp = FastMCP(
     "AWS Cost Analysis",
-    dependencies=[
-        "boto3",
-        "pandas",
-        "plotly",
-        "tabulate",
-    ],
+    dependencies=["boto3", "pandas", "plotly", "tabulate"],
 )
+
+
+def _build_response(df, pivot, output_format: OutputFormat) -> dict:
+    plot_html = (
+        ca.create_cost_bar_graph(df).to_html()
+        if output_format == OutputFormat.HTML and not df.empty
+        else None
+    )
+    return {
+        "raw_data": df.to_dict(orient="records"),
+        "pivot_data": pivot.to_dict(orient="records"),
+        "plot_html": plot_html,
+    }
 
 
 @mcp.tool()
@@ -40,22 +36,11 @@ async def analyze_accounts(
 ) -> dict:
     """Analyze costs across AWS accounts."""
     if ctx:
-        ctx.info(f"Analyzing account costs over {months} months")
-        ctx.info(f"Output format: {output_format}")
-
-    # Get raw data and pivot
+        await ctx.info(
+            f"Analyzing account costs over {months} months ({output_format})"
+        )
     df, pivot = ca.analyze_account_costs(months)
-    
-    # Create visualization if HTML output
-    if output_format == OutputFormat.HTML:
-        fig = ca.create_cost_bar_graph(df)
-        
-    # Return formatted results
-    return {
-        "raw_data": df.to_dict(orient="records"),
-        "pivot_data": pivot.to_dict(orient="records"),
-        "plot_html": fig.to_html() if output_format == OutputFormat.HTML else None,
-    }
+    return _build_response(df, pivot, output_format)
 
 
 @mcp.tool()
@@ -66,21 +51,11 @@ async def analyze_services(
 ) -> dict:
     """Analyze costs across AWS services."""
     if ctx:
-        ctx.info(f"Analyzing service costs over {months} months")
-        ctx.info(f"Output format: {output_format}")
-
-    # Get raw data and pivot
+        await ctx.info(
+            f"Analyzing service costs over {months} months ({output_format})"
+        )
     df, pivot = ca.analyze_service_costs(months)
-    
-    # Create visualization if HTML output
-    if output_format == OutputFormat.HTML:
-        fig = ca.create_cost_bar_graph(df)
-        
-    return {
-        "raw_data": df.to_dict(orient="records"),
-        "pivot_data": pivot.to_dict(orient="records"),
-        "plot_html": fig.to_html() if output_format == OutputFormat.HTML else None,
-    }
+    return _build_response(df, pivot, output_format)
 
 
 @mcp.tool()
@@ -92,21 +67,9 @@ async def analyze_usage(
 ) -> dict:
     """Analyze usage costs for a specific service."""
     if ctx:
-        ctx.info(f"Analyzing usage for {service} over {months} months")
-        ctx.info(f"Output format: {output_format}")
-
-    # Get raw data and pivot
+        await ctx.info(f"Analyzing usage for {service} over {months} months")
     df, pivot = ca.analyze_service_usage(service, months)
-    
-    # Create visualization if HTML output
-    if output_format == OutputFormat.HTML:
-        fig = ca.create_cost_bar_graph(df)
-        
-    return {
-        "raw_data": df.to_dict(orient="records"),
-        "pivot_data": pivot.to_dict(orient="records"),
-        "plot_html": fig.to_html() if output_format == OutputFormat.HTML else None,
-    }
+    return _build_response(df, pivot, output_format)
 
 
 @mcp.tool()
@@ -117,17 +80,13 @@ async def analyze_alerts(
 ) -> list[dict]:
     """Analyze recent cost data for concerning changes."""
     if ctx:
-        ctx.info(f"Analyzing alerts (${amount:,.2f}, {percent}%)")
-
-    # Get service costs and analyze changes
+        await ctx.info(f"Analyzing alerts (${amount:,.2f}, {percent}%)")
     _, service_pivot = ca.analyze_service_costs(months=2)
     alerts = cost_alerts.analyze_cost_changes(
         service_pivot,
         threshold_amount=amount,
         threshold_percent=percent,
     )
-    
-    # Convert alerts to dicts for JSON serialization
     return [
         {
             "service": alert.service,

@@ -2,8 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import List, Optional
+from datetime import UTC, datetime
 
 import boto3
 from botocore.exceptions import ClientError
@@ -12,6 +11,7 @@ from botocore.exceptions import ClientError
 @dataclass
 class SecurityFinding:
     """Represents a security finding from Security Hub."""
+
     severity: str
     title: str
     description: str
@@ -20,16 +20,17 @@ class SecurityFinding:
     updated_at: datetime
     status: str
     finding_id: str
-    
+
     @classmethod
     def from_api(cls, finding: dict) -> SecurityFinding:
-        """Create from Security Hub API response."""
+        resources = finding.get("Resources") or []
+        first = resources[0] if resources else {}
         return cls(
             severity=finding["Severity"]["Label"],
             title=finding["Title"],
             description=finding["Description"],
-            resource_type=finding["Resources"][0]["Type"] if finding["Resources"] else "UNKNOWN",
-            resource_id=finding["Resources"][0]["Id"] if finding["Resources"] else "UNKNOWN",
+            resource_type=first.get("Type", "UNKNOWN"),
+            resource_id=first.get("Id", "UNKNOWN"),
             updated_at=finding["UpdatedAt"],
             status=finding["Workflow"]["Status"],
             finding_id=finding["Id"],
@@ -37,35 +38,31 @@ class SecurityFinding:
 
 
 def get_findings(
-    severity: List[str] = ["CRITICAL", "HIGH"],
+    severity: list[str] | None = None,
     days: int = 30,
-    status: List[str] = ["NEW", "NOTIFIED"],
+    status: list[str] | None = None,
     max_results: int = 100,
-) -> List[SecurityFinding]:
-    """Get findings from Security Hub.
-    
-    Args:
-        severity: List of severity levels to include
-        days: Number of days of history
-        status: List of workflow statuses to include
-        max_results: Maximum findings to return
-        
-    Returns:
-        List of findings matching criteria
-    """
+) -> list[SecurityFinding]:
+    """Get findings from Security Hub matching the given filters."""
+    severity = severity or ["CRITICAL", "HIGH"]
+    status = status or ["NEW", "NOTIFIED"]
     client = boto3.client("securityhub")
-    
+
     try:
         response = client.get_findings(
             Filters={
-                "SeverityLabel": [{"Value": s, "Comparison": "EQUALS"} for s in severity],
+                "SeverityLabel": [
+                    {"Value": s, "Comparison": "EQUALS"} for s in severity
+                ],
                 "UpdatedAt": [
                     {
-                        "Start": datetime.now(timezone.utc).isoformat(),
+                        "Start": datetime.now(UTC).isoformat(),
                         "DateRange": {"Unit": "DAYS", "Value": days},
                     }
                 ],
-                "WorkflowStatus": [{"Value": s, "Comparison": "EQUALS"} for s in status],
+                "WorkflowStatus": [
+                    {"Value": s, "Comparison": "EQUALS"} for s in status
+                ],
             },
             MaxResults=max_results,
             SortCriteria=[{"Field": "SeverityLabel", "SortOrder": "desc"}],
@@ -73,35 +70,23 @@ def get_findings(
     except ClientError as e:
         if "AccessDeniedException" in str(e):
             raise RuntimeError(
-                "Access denied to Security Hub. Ensure you have securityhub:GetFindings permission."
+                "Access denied to Security Hub. "
+                "Ensure you have securityhub:GetFindings permission."
             ) from e
         raise
-        
-    return [
-        SecurityFinding.from_api(finding)
-        for finding in response["Findings"]
-    ]
+
+    return [SecurityFinding.from_api(f) for f in response["Findings"]]
 
 
 def format_finding(finding: SecurityFinding, verbose: bool = False) -> str:
-    """Format a finding for display.
-    
-    Args:
-        finding: Finding to format
-        verbose: Whether to include full details
-        
-    Returns:
-        Formatted finding string
-    """
+    """Format a finding for human display."""
     base = (
         f"{finding.severity}: {finding.title}\n"
         f"Resource: {finding.resource_type} ({finding.resource_id})\n"
         f"Status: {finding.status}\n"
         f"Updated: {finding.updated_at.strftime('%Y-%m-%d %H:%M:%S')}"
     )
-    
     if verbose:
         base += f"\nDescription: {finding.description}\n"
         base += f"Finding ID: {finding.finding_id}\n"
-        
     return base

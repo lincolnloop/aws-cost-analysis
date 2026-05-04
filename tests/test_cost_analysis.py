@@ -1,15 +1,17 @@
-import pytest
-import pandas as pd
-from datetime import datetime, timedelta
 from unittest.mock import Mock, patch
+
+import pandas as pd
+import pytest
+
 from aws_cost_analysis.cost_analysis import (
-    normalize_service_name,
     create_cost_dataframe,
     create_cost_pivot,
     format_currency,
     format_percent,
-    get_costs_by_dimension
+    get_costs_by_dimension,
+    normalize_service_name,
 )
+
 
 # Test data fixtures
 @pytest.fixture
@@ -67,7 +69,7 @@ class TestNormalizeServiceName:
 class TestCreateCostDataframe:
     def test_create_cost_dataframe(self, sample_cost_results):
         df = create_cost_dataframe(sample_cost_results)
-        
+
         assert len(df) == 4
         assert list(df.columns) == ['month', 'key', 'cost']
         assert df['month'].iloc[0] == '2024-01'
@@ -94,11 +96,13 @@ class TestCreateCostDataframe:
 class TestCreateCostPivot:
     def test_create_cost_pivot(self, sample_dataframe):
         pivot_df = create_cost_pivot(sample_dataframe)
-        
+
         assert 'Account' in pivot_df.columns
         assert '+/- $' in pivot_df.columns
         assert '+/- %' in pivot_df.columns
-        assert len(pivot_df) == 2  # Two services
+        # Two services plus a Total row
+        assert len(pivot_df) == 3
+        assert pivot_df.iloc[-1]['Account'] == 'Total'
 
     def test_create_cost_pivot_empty(self):
         empty_df = pd.DataFrame(columns=['month', 'key', 'cost'])
@@ -157,4 +161,4 @@ class TestAWSIntegration:
         assert "GroupBy" in call_args
         assert len(call_args["GroupBy"]) == 1
         assert call_args["GroupBy"][0]["Type"] == "DIMENSION"
-        assert call_args["GroupBy"][0]["Key"] == "SERVICE" 
+        assert call_args["GroupBy"][0]["Key"] == "SERVICE"
