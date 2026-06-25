@@ -7,6 +7,7 @@ from enum import StrEnum
 from os import environ
 from pathlib import Path
 
+import boto3
 import click
 import pandas as pd
 from tabulate import tabulate
@@ -30,11 +31,11 @@ class CliConfig:
     profile: str
 
     @classmethod
-    def create(cls, output_dir: Path) -> CliConfig:
+    def create(cls, output_dir: Path, profile: str | None = None) -> CliConfig:
         output_dir.mkdir(exist_ok=True)
         return cls(
             output_dir=output_dir,
-            profile=environ.get("AWS_PROFILE", "default"),
+            profile=profile or environ.get("AWS_PROFILE", "default"),
         )
 
     def get_profile_dir(self) -> Path:
@@ -92,11 +93,36 @@ def _format_options(f):
     default=DEFAULT_OUTPUT_DIR,
     help="Directory for output files",
 )
+@click.option(
+    "--profile",
+    "aws_profile",
+    default=None,
+    help=(
+        "AWS profile name for the boto3 session. "
+        "Defaults to the standard credential chain (env vars, AWS_PROFILE, "
+        "instance role, etc.)."
+    ),
+)
+@click.option(
+    "--region",
+    default=None,
+    help="AWS region for the boto3 session.",
+)
 @click.pass_context
-def cli(ctx: click.Context, output_dir: Path) -> None:
+def cli(
+    ctx: click.Context,
+    output_dir: Path,
+    aws_profile: str | None,
+    region: str | None,
+) -> None:
     """Analyze AWS costs across accounts and services."""
     ctx.ensure_object(dict)
-    ctx.obj["config"] = CliConfig.create(output_dir)
+    ctx.obj["config"] = CliConfig.create(output_dir, aws_profile)
+    ctx.obj["session"] = (
+        boto3.Session(profile_name=aws_profile, region_name=region)
+        if (aws_profile or region)
+        else None
+    )
 
 
 @cli.command()
@@ -116,7 +142,9 @@ def analyze_accounts(
     include_current: bool,
 ) -> None:
     """Analyze costs across AWS accounts."""
-    df, pivot = ca.analyze_account_costs(months, include_current=include_current)
+    df, pivot = ca.analyze_account_costs(
+        months, include_current=include_current, session=ctx.obj["session"]
+    )
 
     if sheets:
         click.echo(pivot.to_csv(index=False))
@@ -141,7 +169,9 @@ def analyze_services(
     include_current: bool,
 ) -> None:
     """Analyze costs across AWS services."""
-    df, pivot = ca.analyze_service_costs(months=months, include_current=include_current)
+    df, pivot = ca.analyze_service_costs(
+        months=months, include_current=include_current, session=ctx.obj["session"]
+    )
 
     if table:
         click.echo("\nService Cost Analysis:\n")
@@ -159,7 +189,7 @@ def analyze_services(
 @click.pass_context
 def analyze_alerts(ctx: click.Context, amount: float, percent: float) -> None:
     """Analyze recent cost data for concerning changes."""
-    _, service_pivot = ca.analyze_service_costs(months=2)
+    _, service_pivot = ca.analyze_service_costs(months=2, session=ctx.obj["session"])
     alerts = cost_alerts.analyze_cost_changes(
         service_pivot,
         threshold_amount=amount,
@@ -189,7 +219,7 @@ def analyze_usage(
 ) -> None:
     """Analyze usage costs for a specific service (e.g. 'Amazon RDS')."""
     df, pivot = ca.analyze_service_usage(
-        service, months, include_current=include_current
+        service, months, include_current=include_current, session=ctx.obj["session"]
     )
 
     if table:
@@ -217,7 +247,7 @@ def analyze_usage_types(
 ) -> None:
     """Analyze service costs broken down by usage type (e.g. 'EC2', 'RDS')."""
     df, pivot = ca.get_service_usage_breakdown(
-        service, months, include_current=include_current
+        service, months, include_current=include_current, session=ctx.obj["session"]
     )
 
     if table:
@@ -235,7 +265,7 @@ def analyze_usage_types(
 @click.pass_context
 def list_available_services(ctx: click.Context) -> None:
     """List all AWS services with costs in the most recent billing period."""
-    services = ca.list_services()
+    services = ca.list_services(session=ctx.obj["session"])
     click.echo("\nAvailable AWS Services:\n")
     for service in services:
         click.echo(f"  - {service}")

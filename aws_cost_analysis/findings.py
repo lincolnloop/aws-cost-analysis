@@ -2,10 +2,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
+from typing import TYPE_CHECKING
 
 import boto3
 from botocore.exceptions import ClientError
+
+if TYPE_CHECKING:
+    from boto3.session import Session
 
 
 @dataclass
@@ -42,11 +46,13 @@ def get_findings(
     days: int = 30,
     status: list[str] | None = None,
     max_results: int = 100,
+    *,
+    session: Session | None = None,
 ) -> list[SecurityFinding]:
     """Get findings from Security Hub matching the given filters."""
     severity = severity or ["CRITICAL", "HIGH"]
     status = status or ["NEW", "NOTIFIED"]
-    client = boto3.client("securityhub")
+    client = (session or boto3).client("securityhub")
 
     try:
         response = client.get_findings(
@@ -55,10 +61,7 @@ def get_findings(
                     {"Value": s, "Comparison": "EQUALS"} for s in severity
                 ],
                 "UpdatedAt": [
-                    {
-                        "Start": datetime.now(UTC).isoformat(),
-                        "DateRange": {"Unit": "DAYS", "Value": days},
-                    }
+                    {"DateRange": {"Unit": "DAYS", "Value": days}},
                 ],
                 "WorkflowStatus": [
                     {"Value": s, "Comparison": "EQUALS"} for s in status

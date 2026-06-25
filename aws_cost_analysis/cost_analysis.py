@@ -6,7 +6,7 @@ via the AWS Cost Explorer API.
 from __future__ import annotations
 
 import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import boto3
 import pandas as pd
@@ -15,10 +15,25 @@ from dateutil.relativedelta import relativedelta
 
 from .billing import time_period_month_range
 
+if TYPE_CHECKING:
+    from boto3.session import Session
 
-def cost_explorer_client():
+
+def _client(service_name: str, session: Session | None = None, **kwargs: Any):
+    """Construct a boto3 client, using ``session`` when provided.
+
+    When ``session`` is ``None`` the module-level ``boto3.client`` is used,
+    which resolves credentials through the standard boto3 chain (env vars,
+    shared config, ``AWS_PROFILE``, instance role, etc.). Passing an explicit
+    ``boto3.Session`` lets callers drive a specific profile or assumed-role
+    credentials without touching process-wide state.
+    """
+    return (session or boto3).client(service_name, **kwargs)
+
+
+def cost_explorer_client(session: Session | None = None):
     """Construct a Cost Explorer client (us-east-1 is the only region)."""
-    return boto3.client("ce", region_name="us-east-1")
+    return _client("ce", session, region_name="us-east-1")
 
 
 SERVICE_ALIASES = {
@@ -79,16 +94,16 @@ def create_cost_bar_graph(df: pd.DataFrame) -> px.bar:
     ).update_layout(barmode="stack")
 
 
-def get_account_names() -> dict[str, str]:
+def get_account_names(session: Session | None = None) -> dict[str, str]:
     """Return {account_id: name} from Organizations, falling back to STS."""
     try:
-        organizations = boto3.client("organizations")
+        organizations = _client("organizations", session)
         accounts = organizations.list_accounts()["Accounts"]
         if accounts:
             return {a["Id"]: a["Name"] for a in accounts}
     except Exception:
         pass
-    sts = boto3.client("sts")
+    sts = _client("sts", session)
     account_id = sts.get_caller_identity()["Account"]
     return {account_id: f"Account {account_id}"}
 
@@ -98,9 +113,10 @@ def get_costs_by_dimension(
     months: int = 2,
     *,
     include_current: bool = False,
+    session: Session | None = None,
 ) -> list[dict]:
     """Get costs grouped by the specified Cost Explorer dimension."""
-    return cost_explorer_client().get_cost_and_usage(
+    return cost_explorer_client(session).get_cost_and_usage(
         TimePeriod=time_period_month_range(months, include_current=include_current),
         Granularity="MONTHLY",
         Metrics=["UnblendedCost"],
@@ -133,15 +149,10 @@ def create_cost_dataframe(
             else:
                 key = group["Keys"][0]
 
-            if key == "AWS Data Transfer":
-                continue
-            if key in ("AWS Fargate", "Amazon Elastic Container Service"):
-                key = "Amazon Elastic Container Service"
-
             monthly_costs[key] = monthly_costs.get(key, 0) + cost
 
         for key, cost in monthly_costs.items():
-            rows.append({"month": month, "key": key.replace("USW2-", ""), "cost": cost})
+            rows.append({"month": month, "key": key, "cost": cost})
 
     df = pd.DataFrame(rows)
     if df.empty:
@@ -228,11 +239,14 @@ def format_percent(val: float | None) -> str:
 
 
 def analyze_account_costs(
-    months: int = 2, *, include_current: bool = False
+    months: int = 2, *, include_current: bool = False, session: Session | None = None
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Analyze costs across AWS accounts."""
     costs = get_costs_by_dimension(
-        "LINKED_ACCOUNT", months=months, include_current=include_current
+        "LINKED_ACCOUNT",
+        months=months,
+        include_current=include_current,
+        session=session,
     )
     df = create_cost_dataframe(costs)
     if df.empty:
@@ -241,11 +255,11 @@ def analyze_account_costs(
 
 
 def analyze_service_costs(
-    months: int = 2, *, include_current: bool = False
+    months: int = 2, *, include_current: bool = False, session: Session | None = None
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Analyze costs across AWS services."""
     costs = get_costs_by_dimension(
-        "SERVICE", months=months, include_current=include_current
+        "SERVICE", months=months, include_current=include_current, session=session
     )
     df = create_cost_dataframe(costs)
     pivot = create_cost_pivot(df).rename(columns={"Account": "Service"})
@@ -257,9 +271,10 @@ def get_service_usage_costs(
     months: int = 2,
     *,
     include_current: bool = False,
+    session: Session | None = None,
 ) -> list[dict[str, Any]]:
     """Get detailed usage costs for a specific service."""
-    return cost_explorer_client().get_cost_and_usage(
+    return cost_explorer_client(session).get_cost_and_usage(
         TimePeriod=time_period_month_range(months, include_current=include_current),
         Granularity="MONTHLY",
         Metrics=["UnblendedCost"],
@@ -276,10 +291,11 @@ def get_service_usage_breakdown(
     months: int = 2,
     *,
     include_current: bool = False,
+    session: Session | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Get a breakdown of service costs by usage type."""
     normalized = normalize_service_name(service)
-    results = cost_explorer_client().get_cost_and_usage(
+    results = cost_explorer_client(session).get_cost_and_usage(
         TimePeriod=time_period_month_range(months, include_current=include_current),
         Granularity="MONTHLY",
         Metrics=["UnblendedCost"],
@@ -290,9 +306,9 @@ def get_service_usage_breakdown(
     return df, create_cost_pivot(df)
 
 
-def list_services(months: int = 1) -> list[str]:
+def list_services(months: int = 1, *, session: Session | None = None) -> list[str]:
     """List all AWS services with costs in the given period."""
-    results = get_costs_by_dimension("SERVICE", months=months)
+    results = get_costs_by_dimension("SERVICE", months=months, session=session)
     services: set[str] = set()
     for period in results:
         for group in period["Groups"]:
@@ -305,11 +321,12 @@ def analyze_service_usage(
     months: int = 2,
     *,
     include_current: bool = False,
+    session: Session | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Analyze usage costs for a specific service."""
     normalized = normalize_service_name(service)
     costs = get_service_usage_costs(
-        normalized, months, include_current=include_current
+        normalized, months, include_current=include_current, session=session
     )
     df = create_cost_dataframe(costs, combine_keys=True)
     return df, create_cost_pivot(df)

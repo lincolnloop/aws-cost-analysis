@@ -1,12 +1,26 @@
 [project]
 name = "aws-cost-analysis"
-version = "0.2.0"
+version = "0.3.0"
 description = "CLI, web, and MCP tools for analyzing AWS costs across accounts and services"
 readme = "README.md"
 requires-python = ">=3.12"
-authors = [{ name = "Brendan Smith", email = "blsmth82@gmail.com" }]
-license = { text = "MIT" }
+authors = [{ name = "Brendan Smith", email = "brendan@lincolnloop.com" }]
+license = "MIT"
+license-files = ["LICENSE"]
 keywords = ["aws", "cost-explorer", "billing", "finops", "mcp"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Systems Administration",
+    "Topic :: Office/Business :: Financial",
+    "Typing :: Typed",
+]
 dependencies = [
     "boto3>=1.34",
     "click>=8.1",
@@ -18,6 +32,11 @@ dependencies = [
     "mcp>=1.2",
     "python-dateutil>=2.9",
 ]
+
+[project.urls]
+Homepage = "https://github.com/lincolnloop/aws-cost-analysis"
+Repository = "https://github.com/lincolnloop/aws-cost-analysis"
+Issues = "https://github.com/lincolnloop/aws-cost-analysis/issues"
 
 [project.scripts]
 aws-costs = "aws_cost_analysis.cli:cli"
