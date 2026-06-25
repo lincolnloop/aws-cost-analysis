@@ -149,15 +149,10 @@ def create_cost_dataframe(
             else:
                 key = group["Keys"][0]
 
-            if key == "AWS Data Transfer":
-                continue
-            if key in ("AWS Fargate", "Amazon Elastic Container Service"):
-                key = "Amazon Elastic Container Service"
-
             monthly_costs[key] = monthly_costs.get(key, 0) + cost
 
         for key, cost in monthly_costs.items():
-            rows.append({"month": month, "key": key.replace("USW2-", ""), "cost": cost})
+            rows.append({"month": month, "key": key, "cost": cost})
 
     df = pd.DataFrame(rows)
     if df.empty:

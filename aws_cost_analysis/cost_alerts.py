@@ -30,6 +30,11 @@ def analyze_cost_changes(
     alerts = []
 
     for _, row in df.iterrows():
+        # Skip the synthetic Total summary row — it's not a real service.
+        label = row.get("Service", row.get("Account"))
+        if label == "Total":
+            continue
+
         # Skip entries with missing data
         if "-" in (row["+/- $"], row["+/- %"]):
             continue

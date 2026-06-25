@@ -94,6 +94,34 @@ class TestCreateCostDataframe:
         df = create_cost_dataframe(results)
         assert len(df) == 0
 
+    def test_data_transfer_is_included(self):
+        """AWS Data Transfer is no longer silently dropped."""
+        results = [{
+            "TimePeriod": {"Start": "2024-01-01", "End": "2024-02-01"},
+            "Groups": [
+                {
+                    "Keys": ["AWS Data Transfer"],
+                    "Metrics": {"UnblendedCost": {"Amount": "42.00", "Unit": "USD"}}
+                }
+            ]
+        }]
+        df = create_cost_dataframe(results)
+        assert "AWS Data Transfer" in df["key"].values
+
+    def test_region_prefix_preserved(self):
+        """Usage-type region prefixes are preserved, not stripped/merged."""
+        results = [{
+            "TimePeriod": {"Start": "2024-01-01", "End": "2024-02-01"},
+            "Groups": [
+                {
+                    "Keys": ["USW2-NodeUsage"],
+                    "Metrics": {"UnblendedCost": {"Amount": "10.00", "Unit": "USD"}}
+                }
+            ]
+        }]
+        df = create_cost_dataframe(results)
+        assert "USW2-NodeUsage" in df["key"].values
+
 class TestCreateCostPivot:
     def test_create_cost_pivot(self, sample_dataframe):
         pivot_df = create_cost_pivot(sample_dataframe)
@@ -188,3 +216,39 @@ class TestSessionInjection:
         }
         get_costs_by_dimension(dimension="SERVICE", months=1, session=session)
         session.client.assert_called_once_with("ce", region_name="us-east-1")
+
+
+class TestCostAlerts:
+    def test_total_row_excluded(self):
+        """The synthetic Total row must not surface as a service alert."""
+        from aws_cost_analysis.cost_alerts import analyze_cost_changes
+
+        pivot = pd.DataFrame(
+            [
+                {"Service": "Amazon RDS", "2024-01": "$100.00", "2024-02": "$200.00",
+                 "+/- $": "$100.00", "+/- %": "100%"},
+                {"Service": "Total", "2024-01": "$100.00", "2024-02": "$200.00",
+                 "+/- $": "$100.00", "+/- %": "100%"},
+            ]
+        )
+        alerts = analyze_cost_changes(pivot, threshold_amount=10, threshold_percent=10)
+        services = [a.service for a in alerts]
+        assert "Total" not in services
+        assert "Amazon RDS" in services
+
+
+class TestFindings:
+    @patch("aws_cost_analysis.findings.boto3.client")
+    def test_date_filter_uses_daterange_only(self, mock_boto3_client):
+        """UpdatedAt must use DateRange alone — never DateRange plus Start."""
+        from aws_cost_analysis.findings import get_findings
+
+        mock_client = Mock()
+        mock_boto3_client.return_value = mock_client
+        mock_client.get_findings.return_value = {"Findings": []}
+
+        get_findings(days=14)
+
+        updated_at = mock_client.get_findings.call_args[1]["Filters"]["UpdatedAt"][0]
+        assert updated_at == {"DateRange": {"Unit": "DAYS", "Value": 14}}
+        assert "Start" not in updated_at

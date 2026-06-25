@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 import boto3
@@ -61,10 +61,7 @@ def get_findings(
                     {"Value": s, "Comparison": "EQUALS"} for s in severity
                 ],
                 "UpdatedAt": [
-                    {
-                        "Start": datetime.now(UTC).isoformat(),
-                        "DateRange": {"Unit": "DAYS", "Value": days},
-                    }
+                    {"DateRange": {"Unit": "DAYS", "Value": days}},
                 ],
                 "WorkflowStatus": [
                     {"Value": s, "Comparison": "EQUALS"} for s in status
