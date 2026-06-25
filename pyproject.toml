@@ -4,7 +4,7 @@ version = "0.3.0"
 description = "CLI, web, and MCP tools for analyzing AWS costs across accounts and services"
 readme = "README.md"
 requires-python = ">=3.12"
-authors = [{ name = "Brendan Smith", email = "blsmth82@gmail.com" }]
+authors = [{ name = "Brendan Smith", email = "brendan@lincolnloop.com" }]
 license = "MIT"
 license-files = ["LICENSE"]
 keywords = ["aws", "cost-explorer", "billing", "finops", "mcp"]
