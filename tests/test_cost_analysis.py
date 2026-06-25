@@ -4,6 +4,7 @@ import pandas as pd
 import pytest
 
 from aws_cost_analysis.cost_analysis import (
+    cost_explorer_client,
     create_cost_dataframe,
     create_cost_pivot,
     format_currency,
@@ -162,3 +163,28 @@ class TestAWSIntegration:
         assert len(call_args["GroupBy"]) == 1
         assert call_args["GroupBy"][0]["Type"] == "DIMENSION"
         assert call_args["GroupBy"][0]["Key"] == "SERVICE"
+
+
+class TestSessionInjection:
+    @patch("aws_cost_analysis.cost_analysis.boto3.client")
+    def test_default_uses_module_level_boto3(self, mock_boto3_client):
+        """With no session, the ambient boto3.client builds the CE client."""
+        cost_explorer_client()
+        mock_boto3_client.assert_called_once_with("ce", region_name="us-east-1")
+
+    @patch("aws_cost_analysis.cost_analysis.boto3.client")
+    def test_injected_session_is_used(self, mock_boto3_client):
+        """An explicit session builds clients off the session, not ambient boto3."""
+        session = Mock()
+        cost_explorer_client(session)
+        session.client.assert_called_once_with("ce", region_name="us-east-1")
+        mock_boto3_client.assert_not_called()
+
+    def test_session_threads_through_to_query(self):
+        """A session passed to a high-level query reaches the CE client call."""
+        session = Mock()
+        session.client.return_value.get_cost_and_usage.return_value = {
+            "ResultsByTime": []
+        }
+        get_costs_by_dimension(dimension="SERVICE", months=1, session=session)
+        session.client.assert_called_once_with("ce", region_name="us-east-1")

@@ -7,21 +7,35 @@ alerts, usage-type breakdowns, and Plotly visualizations.
 ## Install
 
 ```bash
-pyenv install 3.12  # if not already installed
-uv sync
+pip install aws-cost-analysis
 ```
 
-`uv sync` builds a virtualenv in `.venv` and installs the project in editable
-mode.
+Or run the CLI without installing:
+
+```bash
+uvx --from aws-cost-analysis aws-costs analyze-services --months 3 --table
+```
+
+For local development:
+
+```bash
+pyenv install 3.12  # if not already installed
+uv sync             # builds .venv and installs the project editable
+```
 
 ## AWS credentials
 
-The tools use the standard boto3 credential chain. Pick a profile via
-`AWS_PROFILE`:
+By default the tools use the standard boto3 credential chain. Pick a profile via
+`AWS_PROFILE`, or pass `--profile` / `--region` to the CLI:
 
 ```bash
 export AWS_PROFILE=my-profile
+aws-costs --profile my-profile --region us-east-1 analyze-services --table
 ```
+
+Library callers can inject any `boto3.Session` (see [Library usage](#library-usage)),
+which is the supported way to drive a specific profile or assumed-role
+credentials without mutating process-wide state.
 
 Required IAM permissions:
 
@@ -76,6 +90,48 @@ aws-cost-mcp
 
 Exposes `analyze_accounts`, `analyze_services`, `analyze_usage`,
 `analyze_alerts` as tools, plus a `services://list/{months}` resource.
+
+## Library usage
+
+The analysis functions are importable and return pandas DataFrames — a tidy
+"raw" frame and a formatted month-over-month pivot:
+
+```python
+from aws_cost_analysis.cost_analysis import analyze_service_costs
+
+raw, pivot = analyze_service_costs(months=6)
+print(pivot)
+```
+
+Every function that talks to AWS accepts an optional `session` keyword. When
+omitted, the standard boto3 credential chain is used. Pass an explicit
+`boto3.Session` to target a specific profile or assumed-role credentials —
+useful for multi-account tooling and tests, with no process-wide state:
+
+```python
+import boto3
+from aws_cost_analysis.cost_analysis import analyze_account_costs
+
+# A specific named profile
+session = boto3.Session(profile_name="payer", region_name="us-east-1")
+raw, pivot = analyze_account_costs(months=3, session=session)
+
+# Or assumed-role credentials for a client's payer account
+sts = boto3.client("sts")
+creds = sts.assume_role(
+    RoleArn="arn:aws:iam::123456789012:role/CostExplorerReadOnly",
+    RoleSessionName="cost-analysis",
+)["Credentials"]
+session = boto3.Session(
+    aws_access_key_id=creds["AccessKeyId"],
+    aws_secret_access_key=creds["SecretAccessKey"],
+    aws_session_token=creds["SessionToken"],
+)
+raw, pivot = analyze_account_costs(months=3, session=session)
+```
+
+`get_findings(...)` (Security Hub) and `list_services(...)` accept the same
+`session` keyword.
 
 ## Development
 
