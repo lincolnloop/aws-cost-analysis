@@ -1,20 +1,27 @@
 # aws-cost-analysis
 
-CLI and library for analyzing AWS costs across accounts and services.
-Wraps the AWS Cost Explorer API and adds month-over-month pivots, change
-alerts, usage-type breakdowns, and Plotly visualizations.
+CLI and library for analyzing AWS costs across accounts and services. Wraps the
+AWS Cost Explorer API and adds month-over-month pivots, change alerts, and
+usage-type breakdowns, with optional chart export. A Lincoln Loop project.
+
+The core install is intentionally lightweight — only `boto3`, `click`,
+`tabulate`, and `python-dateutil`.
 
 ## Install
 
+From a tagged release on GitHub:
+
 ```bash
-pip install aws-cost-analysis          # core CLI — only boto3 + click + tabulate + python-dateutil
-pip install "aws-cost-analysis[viz]"   # + plotly charts
+pip install "git+https://github.com/lincolnloop/aws-cost-analysis@v0.5.0"
+# with chart export:
+pip install "aws-cost-analysis[viz] @ git+https://github.com/lincolnloop/aws-cost-analysis@v0.5.0"
 ```
 
-Or run the CLI without installing:
+Or run the CLI without installing it:
 
 ```bash
-uvx --from aws-cost-analysis aws-costs analyze-services --months 3 --table
+uvx --from "git+https://github.com/lincolnloop/aws-cost-analysis@v0.5.0" \
+  aws-costs analyze-services --months 3 --table
 ```
 
 For local development:
@@ -136,3 +143,10 @@ aws_cost_analysis/
 Cost Explorer results flow through `create_cost_dataframe` → `create_cost_pivot`,
 which produces a tidy `list[dict]` of raw records plus a formatted pivot with
 `+/- $` and `+/- %` delta columns and a `Total` row appended last.
+
+Security Hub findings (`get_findings`) are exposed as a library function only —
+there is no CLI command for them.
+
+## License
+
+MIT — see [LICENSE](LICENSE). Copyright © Lincoln Loop.
