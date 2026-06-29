@@ -11,19 +11,21 @@ from .cli import OutputFormat
 
 mcp = FastMCP(
     "AWS Cost Analysis",
-    dependencies=["boto3", "pandas", "plotly", "tabulate"],
+    dependencies=["boto3", "tabulate"],
 )
 
 
-def _build_response(df, pivot, output_format: OutputFormat) -> dict:
+def _build_response(
+    raw: list[dict], pivot: list[dict], output_format: OutputFormat
+) -> dict:
     plot_html = (
-        ca.create_cost_bar_graph(df).to_html()
-        if output_format == OutputFormat.HTML and not df.empty
+        ca.create_cost_bar_graph(raw).to_html()
+        if output_format == OutputFormat.HTML and raw
         else None
     )
     return {
-        "raw_data": df.to_dict(orient="records"),
-        "pivot_data": pivot.to_dict(orient="records"),
+        "raw_data": raw,
+        "pivot_data": pivot,
         "plot_html": plot_html,
     }
 
@@ -39,8 +41,8 @@ async def analyze_accounts(
         await ctx.info(
             f"Analyzing account costs over {months} months ({output_format})"
         )
-    df, pivot = ca.analyze_account_costs(months)
-    return _build_response(df, pivot, output_format)
+    raw, pivot = ca.analyze_account_costs(months)
+    return _build_response(raw, pivot, output_format)
 
 
 @mcp.tool()
@@ -54,8 +56,8 @@ async def analyze_services(
         await ctx.info(
             f"Analyzing service costs over {months} months ({output_format})"
         )
-    df, pivot = ca.analyze_service_costs(months)
-    return _build_response(df, pivot, output_format)
+    raw, pivot = ca.analyze_service_costs(months)
+    return _build_response(raw, pivot, output_format)
 
 
 @mcp.tool()
@@ -68,8 +70,8 @@ async def analyze_usage(
     """Analyze usage costs for a specific service."""
     if ctx:
         await ctx.info(f"Analyzing usage for {service} over {months} months")
-    df, pivot = ca.analyze_service_usage(service, months)
-    return _build_response(df, pivot, output_format)
+    raw, pivot = ca.analyze_service_usage(service, months)
+    return _build_response(raw, pivot, output_format)
 
 
 @mcp.tool()

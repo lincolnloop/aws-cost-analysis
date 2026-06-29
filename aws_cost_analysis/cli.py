@@ -1,6 +1,9 @@
 """AWS Cost Analysis CLI."""
 from __future__ import annotations
 
+import csv
+import io
+import json
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -9,7 +12,6 @@ from pathlib import Path
 
 import boto3
 import click
-import pandas as pd
 from tabulate import tabulate
 
 from . import cost_alerts
@@ -48,27 +50,55 @@ def _timestamped_path(base_path: Path, prefix: str) -> Path:
     return base_path / f"{prefix}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
 
 
+def _records_to_html_table(records: list[dict]) -> str:
+    """Render a list of dicts as a minimal HTML table."""
+    if not records:
+        return "<table><tr><td>No data</td></tr></table>"
+    headers = list(records[0].keys())
+    rows_html = "\n".join(
+        "<tr>"
+        + "".join(f"<td>{row.get(h, '')}</td>" for h in headers)
+        + "</tr>"
+        for row in records
+    )
+    header_html = "<tr>" + "".join(f"<th>{h}</th>" for h in headers) + "</tr>"
+    return f"<table>\n{header_html}\n{rows_html}\n</table>"
+
+
+def _write_csv(records: list[dict], path: str, delimiter: str = ",") -> None:
+    """Write records to a CSV/TSV file using stdlib csv."""
+    if not records:
+        Path(path).write_text("")
+        return
+    with open(path, "w", newline="") as f:
+        writer = csv.DictWriter(
+            f, fieldnames=list(records[0].keys()), delimiter=delimiter
+        )
+        writer.writeheader()
+        writer.writerows(records)
+
+
 def _write_outputs(
-    df: pd.DataFrame,
-    pivot: pd.DataFrame,
+    raw: list[dict],
+    pivot: list[dict],
     base_path: Path,
     fmt: str,
 ) -> None:
-    """Write raw and pivot DataFrames to disk in the chosen format."""
+    """Write raw and pivot records to disk in the chosen format."""
     match fmt:
         case OutputFormat.HTML:
-            df.to_html(f"{base_path}_raw.html")
-            pivot.to_html(f"{base_path}_pivot.html")
-            ca.create_cost_bar_graph(df).write_html(str(base_path.with_suffix(".html")))
+            Path(f"{base_path}_raw.html").write_text(_records_to_html_table(raw))
+            Path(f"{base_path}_pivot.html").write_text(_records_to_html_table(pivot))
+            ca.create_cost_bar_graph(raw).write_html(str(base_path.with_suffix(".html")))
         case OutputFormat.JSON:
-            df.to_json(f"{base_path}_raw.json", orient="records", indent=2)
-            pivot.to_json(f"{base_path}_pivot.json", orient="records", indent=2)
+            Path(f"{base_path}_raw.json").write_text(json.dumps(raw, indent=2))
+            Path(f"{base_path}_pivot.json").write_text(json.dumps(pivot, indent=2))
         case OutputFormat.CSV:
-            df.to_csv(f"{base_path}_raw.csv", index=False)
-            pivot.to_csv(f"{base_path}_pivot.csv", index=False)
+            _write_csv(raw, f"{base_path}_raw.csv")
+            _write_csv(pivot, f"{base_path}_pivot.csv")
         case OutputFormat.TSV:
-            df.to_csv(f"{base_path}_raw.tsv", index=False, sep="\t")
-            pivot.to_csv(f"{base_path}_pivot.tsv", index=False, sep="\t")
+            _write_csv(raw, f"{base_path}_raw.tsv", delimiter="\t")
+            _write_csv(pivot, f"{base_path}_pivot.tsv", delimiter="\t")
 
 
 def _format_options(f):
@@ -142,20 +172,25 @@ def analyze_accounts(
     include_current: bool,
 ) -> None:
     """Analyze costs across AWS accounts."""
-    df, pivot = ca.analyze_account_costs(
+    raw, pivot = ca.analyze_account_costs(
         months, include_current=include_current, session=ctx.obj["session"]
     )
 
     if sheets:
-        click.echo(pivot.to_csv(index=False))
+        buf = io.StringIO()
+        if pivot:
+            writer = csv.DictWriter(buf, fieldnames=list(pivot[0].keys()))
+            writer.writeheader()
+            writer.writerows(pivot)
+        click.echo(buf.getvalue())
     elif table:
         click.echo("\nAccount Cost Analysis:\n")
-        click.echo(tabulate(pivot, headers="keys", tablefmt="psql", showindex=False))
+        click.echo(tabulate(pivot, headers="keys", tablefmt="psql"))
         click.echo()
 
     profile_dir = ctx.obj["config"].get_profile_dir()
     base = _timestamped_path(profile_dir, f"account_costs_{months}m")
-    _write_outputs(df, pivot, base, fmt)
+    _write_outputs(raw, pivot, base, fmt)
 
 
 @cli.command()
@@ -169,18 +204,18 @@ def analyze_services(
     include_current: bool,
 ) -> None:
     """Analyze costs across AWS services."""
-    df, pivot = ca.analyze_service_costs(
+    raw, pivot = ca.analyze_service_costs(
         months=months, include_current=include_current, session=ctx.obj["session"]
     )
 
     if table:
         click.echo("\nService Cost Analysis:\n")
-        click.echo(tabulate(pivot, headers="keys", tablefmt="psql", showindex=False))
+        click.echo(tabulate(pivot, headers="keys", tablefmt="psql"))
         click.echo()
 
     profile_dir = ctx.obj["config"].get_profile_dir()
     base = _timestamped_path(profile_dir, f"service_costs_{months}m")
-    _write_outputs(df, pivot, base, fmt)
+    _write_outputs(raw, pivot, base, fmt)
 
 
 @cli.command()
@@ -218,19 +253,19 @@ def analyze_usage(
     include_current: bool,
 ) -> None:
     """Analyze usage costs for a specific service (e.g. 'Amazon RDS')."""
-    df, pivot = ca.analyze_service_usage(
+    raw, pivot = ca.analyze_service_usage(
         service, months, include_current=include_current, session=ctx.obj["session"]
     )
 
     if table:
         click.echo(f"\n{service} Usage Cost Analysis:\n")
-        click.echo(tabulate(pivot, headers="keys", tablefmt="psql", showindex=False))
+        click.echo(tabulate(pivot, headers="keys", tablefmt="psql"))
         click.echo()
 
     profile_dir = ctx.obj["config"].get_profile_dir()
     slug = service.lower().replace(" ", "_")
     base = _timestamped_path(profile_dir, f"{slug}_usage_{months}m")
-    _write_outputs(df, pivot, base, fmt)
+    _write_outputs(raw, pivot, base, fmt)
 
 
 @cli.command()
@@ -246,19 +281,19 @@ def analyze_usage_types(
     include_current: bool,
 ) -> None:
     """Analyze service costs broken down by usage type (e.g. 'EC2', 'RDS')."""
-    df, pivot = ca.get_service_usage_breakdown(
+    raw, pivot = ca.get_service_usage_breakdown(
         service, months, include_current=include_current, session=ctx.obj["session"]
     )
 
     if table:
         click.echo(f"\n{service} Usage Type Cost Analysis:\n")
-        click.echo(tabulate(pivot, headers="keys", tablefmt="psql", showindex=False))
+        click.echo(tabulate(pivot, headers="keys", tablefmt="psql"))
         click.echo()
 
     profile_dir = ctx.obj["config"].get_profile_dir()
     slug = service.lower().replace(" ", "_")
     base = _timestamped_path(profile_dir, f"{slug}_usage_types_{months}m")
-    _write_outputs(df, pivot, base, fmt)
+    _write_outputs(raw, pivot, base, fmt)
 
 
 @cli.command()

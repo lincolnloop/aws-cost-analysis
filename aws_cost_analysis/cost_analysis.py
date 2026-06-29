@@ -9,8 +9,6 @@ import datetime
 from typing import TYPE_CHECKING, Any
 
 import boto3
-import pandas as pd
-import plotly.express as px
 from dateutil.relativedelta import relativedelta
 
 from .billing import time_period_month_range
@@ -81,10 +79,15 @@ def normalize_service_name(service: str) -> str:
     return SERVICE_ALIASES.get(lookup, service)
 
 
-def create_cost_bar_graph(df: pd.DataFrame) -> px.bar:
-    """Create a stacked bar graph of monthly costs."""
+def create_cost_bar_graph(records: list[dict]) -> Any:
+    """Create a stacked bar graph of monthly costs.
+
+    Requires the ``[viz]`` extra (plotly).
+    """
+    import plotly.express as px  # noqa: PLC0415
+
     return px.bar(
-        df,
+        records,
         title="Monthly Unblended Cost",
         x="month",
         y="cost",
@@ -127,18 +130,25 @@ def get_costs_by_dimension(
 def create_cost_dataframe(
     results_by_time: list[dict[str, Any]],
     combine_keys: bool = False,
-) -> pd.DataFrame:
-    """Convert Cost Explorer results into a tidy DataFrame."""
-    if not results_by_time or not any(r.get("Groups") for r in results_by_time):
-        return pd.DataFrame(columns=["month", "key", "cost"])
+) -> list[dict]:
+    """Convert Cost Explorer results into a list of row dicts.
 
-    rows = []
+    Each row has keys ``month``, ``key``, and ``cost``.  Rows with
+    ``abs(cost) < 0.01`` are dropped.  When *combine_keys* is ``True`` and a
+    group has more than one key, the keys are joined with `` : `` (excluding
+    ``"NoInstanceType"``).
+    """
+    if not results_by_time or not any(r.get("Groups") for r in results_by_time):
+        return []
+
+    # Accumulate costs per (month, key) so we can aggregate duplicates.
+    aggregated: dict[tuple[str, str], float] = {}
+
     for result in results_by_time:
         month = datetime.datetime.strptime(
             result["TimePeriod"]["Start"], "%Y-%m-%d"
         ).strftime("%Y-%m")
 
-        monthly_costs: dict[str, float] = {}
         for group in result["Groups"]:
             cost = float(group["Metrics"]["UnblendedCost"]["Amount"])
             if abs(cost) < 0.01:
@@ -149,98 +159,154 @@ def create_cost_dataframe(
             else:
                 key = group["Keys"][0]
 
-            monthly_costs[key] = monthly_costs.get(key, 0) + cost
+            aggregated[(month, key)] = aggregated.get((month, key), 0.0) + cost
 
-        for key, cost in monthly_costs.items():
-            rows.append({"month": month, "key": key, "cost": cost})
+    if not aggregated:
+        return []
 
-    df = pd.DataFrame(rows)
-    if df.empty:
-        return pd.DataFrame(columns=["month", "key", "cost"])
+    return [
+        {"month": month, "key": key, "cost": cost}
+        for (month, key), cost in aggregated.items()
+    ]
 
-    return df.groupby(["month", "key"], as_index=False)["cost"].sum()
+
+def format_currency(val: float | str | None) -> str:
+    """Format a numeric value as a dollar string, or ``"-"`` for missing data."""
+    if val is None or val == "-":
+        return "-"
+    try:
+        f = float(val)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return "-"
+    return f"${f:,.2f}"
 
 
-def create_cost_pivot(df: pd.DataFrame) -> pd.DataFrame:
-    """Create a pivot table comparing costs across months with deltas."""
-    if df.empty:
-        return pd.DataFrame(columns=["Account", "No data available"])
+def format_percent(val: float | str | None) -> str:
+    """Format a numeric value as a percentage string, or ``"-"`` for missing data."""
+    if val is None or val == "-":
+        return "-"
+    try:
+        f = float(val)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return "-"
+    return f"{f / 100:.0%}"
 
-    df = df.groupby(["key", "month"], as_index=False)["cost"].sum()
-    pivot_df = df.pivot(index="key", columns="month", values="cost")
 
-    months = sorted(df["month"].unique())
-    if len(months) < 2:
-        if len(months) == 1:
-            curr = months[0]
-            prev = (
-                datetime.datetime.strptime(curr, "%Y-%m") - relativedelta(months=1)
-            ).strftime("%Y-%m")
-            months = [prev, curr]
-        else:
-            today = datetime.datetime.now()
-            curr = (today.replace(day=1) - relativedelta(months=1)).strftime("%Y-%m")
-            prev = (today.replace(day=1) - relativedelta(months=2)).strftime("%Y-%m")
-            months = [prev, curr]
+def create_cost_pivot(records: list[dict]) -> list[dict]:
+    """Create a pivot table comparing costs across months with deltas.
 
-    pivot_df = pivot_df.reindex(columns=months).reset_index()
-    pivot_df = pivot_df.rename(columns={"key": "Account"})
+    Input is the ``list[dict]`` produced by :func:`create_cost_dataframe`.
+    Each output record is::
+
+        {"Account": <key>, "<month1>": "<formatted>", ...,
+         "+/- $": "...", "+/- %": "..."}
+
+    A ``Total`` row is appended last.  Records are sorted by the last month's
+    numeric cost descending (missing values sorted last).
+    """
+    if not records:
+        return []
+
+    # Collect unique months and keys.
+    months_set: set[str] = set()
+    keys_set: set[str] = set()
+    for row in records:
+        months_set.add(row["month"])
+        keys_set.add(row["key"])
+
+    months = sorted(months_set)
+
+    # If only one month of data, synthesise the previous month column.
+    if len(months) == 1:
+        curr = months[0]
+        prev = (
+            datetime.datetime.strptime(curr, "%Y-%m") - relativedelta(months=1)
+        ).strftime("%Y-%m")
+        months = [prev, curr]
 
     first_month, last_month = months[0], months[-1]
-    pivot_df["+/- $"] = pivot_df[last_month] - pivot_df[first_month]
-    pivot_df["+/- %"] = pivot_df.apply(
-        lambda row: (
-            ((row[last_month] - row[first_month]) / row[first_month] * 100)
-            if row[first_month] and not pd.isna(row[first_month])
-            else None
-        ),
-        axis=1,
+
+    # Build a lookup: (key, month) -> cost
+    cost_lookup: dict[tuple[str, str], float] = {}
+    for row in records:
+        k = (row["key"], row["month"])
+        cost_lookup[k] = cost_lookup.get(k, 0.0) + row["cost"]
+
+    # Build per-key numeric data before formatting.
+    key_rows: list[dict] = []
+    for key in keys_set:
+        first_val = cost_lookup.get((key, first_month))
+        last_val = cost_lookup.get((key, last_month))
+
+        if first_val is not None and last_val is not None:
+            delta_dollar: float | None = last_val - first_val
+            delta_pct: float | None = (
+                (last_val - first_val) / first_val * 100 if first_val else None
+            )
+        else:
+            delta_dollar = None
+            delta_pct = None
+
+        month_values = {m: cost_lookup.get((key, m)) for m in months}
+
+        key_rows.append(
+            {
+                "_key": key,
+                "_months": month_values,
+                "_delta_dollar": delta_dollar,
+                "_delta_pct": delta_pct,
+                "_last_val": last_val,
+            }
+        )
+
+    # Sort by last_month numeric value descending; missing values last.
+    key_rows.sort(
+        key=lambda r: (r["_last_val"] is None, -(r["_last_val"] or 0.0))
     )
 
-    pivot_df = pivot_df.sort_values(by=last_month, ascending=False)
+    # Compute Total row numerics.
+    total_month_vals: dict[str, float] = {m: 0.0 for m in months}
+    for row in key_rows:
+        for m in months:
+            v = row["_months"].get(m)
+            if v is not None:
+                total_month_vals[m] += v
 
-    total_row = {
-        "Account": "Total",
-        **{m: pivot_df[m].sum() for m in months},
-        "+/- $": pivot_df["+/- $"].sum(),
-    }
-    if total_row[first_month]:
-        total_row["+/- %"] = (
-            (total_row[last_month] - total_row[first_month])
-            / total_row[first_month]
-            * 100
-        )
-    else:
-        total_row["+/- %"] = None
+    total_first = total_month_vals.get(first_month, 0.0)
+    total_last = total_month_vals.get(last_month, 0.0)
 
-    for col in months:
-        pivot_df[col] = pivot_df[col].apply(format_currency)
-    pivot_df["+/- %"] = pivot_df["+/- %"].apply(format_percent)
-    pivot_df["+/- $"] = pivot_df["+/- $"].apply(format_currency)
+    # Sum only the per-row deltas that are present (not None).
+    total_delta_dollar: float = sum(
+        r["_delta_dollar"] for r in key_rows if r["_delta_dollar"] is not None
+    )
+    total_delta_pct: float | None = (
+        (total_last - total_first) / total_first * 100 if total_first else None
+    )
 
-    for col in months:
-        total_row[col] = format_currency(total_row[col])
-    total_row["+/- %"] = format_percent(total_row["+/- %"])
-    total_row["+/- $"] = format_currency(total_row["+/- $"])
+    # Format and assemble output records.
+    output: list[dict] = []
+    for row in key_rows:
+        record: dict = {"Account": row["_key"]}
+        for m in months:
+            record[m] = format_currency(row["_months"].get(m))
+        record["+/- $"] = format_currency(row["_delta_dollar"])
+        record["+/- %"] = format_percent(row["_delta_pct"])
+        output.append(record)
 
-    return pd.concat([pivot_df, pd.DataFrame([total_row])], ignore_index=True)
+    # Total row.
+    total_record: dict = {"Account": "Total"}
+    for m in months:
+        total_record[m] = format_currency(total_month_vals[m])
+    total_record["+/- $"] = format_currency(total_delta_dollar)
+    total_record["+/- %"] = format_percent(total_delta_pct)
+    output.append(total_record)
 
-
-def format_currency(val: float) -> str:
-    if pd.isna(val) or val == "-":
-        return "-"
-    return f"${val:,.2f}"
-
-
-def format_percent(val: float | None) -> str:
-    if pd.isna(val) or val == "-":
-        return "-"
-    return f"{val/100:.0%}"
+    return output
 
 
 def analyze_account_costs(
     months: int = 2, *, include_current: bool = False, session: Session | None = None
-) -> tuple[pd.DataFrame, pd.DataFrame]:
+) -> tuple[list[dict], list[dict]]:
     """Analyze costs across AWS accounts."""
     costs = get_costs_by_dimension(
         "LINKED_ACCOUNT",
@@ -248,22 +314,27 @@ def analyze_account_costs(
         include_current=include_current,
         session=session,
     )
-    df = create_cost_dataframe(costs)
-    if df.empty:
-        return df, pd.DataFrame(columns=["key", "cost"])
-    return df, create_cost_pivot(df)
+    raw = create_cost_dataframe(costs)
+    if not raw:
+        return [], []
+    return raw, create_cost_pivot(raw)
 
 
 def analyze_service_costs(
     months: int = 2, *, include_current: bool = False, session: Session | None = None
-) -> tuple[pd.DataFrame, pd.DataFrame]:
+) -> tuple[list[dict], list[dict]]:
     """Analyze costs across AWS services."""
     costs = get_costs_by_dimension(
         "SERVICE", months=months, include_current=include_current, session=session
     )
-    df = create_cost_dataframe(costs)
-    pivot = create_cost_pivot(df).rename(columns={"Account": "Service"})
-    return df, pivot
+    raw = create_cost_dataframe(costs)
+    pivot = create_cost_pivot(raw)
+    # Rename the "Account" key to "Service" in each pivot record.
+    pivot = [
+        {("Service" if k == "Account" else k): v for k, v in rec.items()}
+        for rec in pivot
+    ]
+    return raw, pivot
 
 
 def get_service_usage_costs(
@@ -292,7 +363,7 @@ def get_service_usage_breakdown(
     *,
     include_current: bool = False,
     session: Session | None = None,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
+) -> tuple[list[dict], list[dict]]:
     """Get a breakdown of service costs by usage type."""
     normalized = normalize_service_name(service)
     results = cost_explorer_client(session).get_cost_and_usage(
@@ -302,8 +373,8 @@ def get_service_usage_breakdown(
         GroupBy=[{"Type": "DIMENSION", "Key": "USAGE_TYPE"}],
         Filter={"Dimensions": {"Key": "SERVICE", "Values": [normalized]}},
     )["ResultsByTime"]
-    df = create_cost_dataframe(results)
-    return df, create_cost_pivot(df)
+    raw = create_cost_dataframe(results)
+    return raw, create_cost_pivot(raw)
 
 
 def list_services(months: int = 1, *, session: Session | None = None) -> list[str]:
@@ -322,11 +393,11 @@ def analyze_service_usage(
     *,
     include_current: bool = False,
     session: Session | None = None,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
+) -> tuple[list[dict], list[dict]]:
     """Analyze usage costs for a specific service."""
     normalized = normalize_service_name(service)
     costs = get_service_usage_costs(
         normalized, months, include_current=include_current, session=session
     )
-    df = create_cost_dataframe(costs, combine_keys=True)
-    return df, create_cost_pivot(df)
+    raw = create_cost_dataframe(costs, combine_keys=True)
+    return raw, create_cost_pivot(raw)

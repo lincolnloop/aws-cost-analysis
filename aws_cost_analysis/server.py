@@ -19,13 +19,8 @@ async def accounts_endpoint(
 ) -> JSONResponse:
     """Cost breakdown across AWS accounts."""
     try:
-        df, pivot = ca.analyze_account_costs(months, include_current=include_current)
-        return JSONResponse(
-            content={
-                "raw": df.to_dict(orient="records"),
-                "pivot": pivot.to_dict(orient="records"),
-            }
-        )
+        raw, pivot = ca.analyze_account_costs(months, include_current=include_current)
+        return JSONResponse(content={"raw": raw, "pivot": pivot})
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
@@ -37,13 +32,8 @@ async def services_endpoint(
 ) -> JSONResponse:
     """Cost breakdown across AWS services."""
     try:
-        df, pivot = ca.analyze_service_costs(months, include_current=include_current)
-        return JSONResponse(
-            content={
-                "raw": df.to_dict(orient="records"),
-                "pivot": pivot.to_dict(orient="records"),
-            }
-        )
+        raw, pivot = ca.analyze_service_costs(months, include_current=include_current)
+        return JSONResponse(content={"raw": raw, "pivot": pivot})
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
@@ -56,15 +46,10 @@ async def service_usage_endpoint(
 ) -> JSONResponse:
     """Detailed usage cost breakdown for a single service."""
     try:
-        df, pivot = ca.analyze_service_usage(
+        raw, pivot = ca.analyze_service_usage(
             service, months, include_current=include_current
         )
-        return JSONResponse(
-            content={
-                "raw": df.to_dict(orient="records"),
-                "pivot": pivot.to_dict(orient="records"),
-            }
-        )
+        return JSONResponse(content={"raw": raw, "pivot": pivot})
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 

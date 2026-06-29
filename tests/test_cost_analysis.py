@@ -1,6 +1,5 @@
 from unittest.mock import Mock, patch
 
-import pandas as pd
 import pytest
 
 from aws_cost_analysis.cost_analysis import (
@@ -23,145 +22,208 @@ def sample_cost_results():
             "Groups": [
                 {
                     "Keys": ["AWS Lambda"],
-                    "Metrics": {"UnblendedCost": {"Amount": "100.50", "Unit": "USD"}}
+                    "Metrics": {"UnblendedCost": {"Amount": "100.50", "Unit": "USD"}},
                 },
                 {
                     "Keys": ["Amazon S3"],
-                    "Metrics": {"UnblendedCost": {"Amount": "50.25", "Unit": "USD"}}
-                }
-            ]
+                    "Metrics": {"UnblendedCost": {"Amount": "50.25", "Unit": "USD"}},
+                },
+            ],
         },
         {
             "TimePeriod": {"Start": "2024-02-01", "End": "2024-03-01"},
             "Groups": [
                 {
                     "Keys": ["AWS Lambda"],
-                    "Metrics": {"UnblendedCost": {"Amount": "120.75", "Unit": "USD"}}
+                    "Metrics": {"UnblendedCost": {"Amount": "120.75", "Unit": "USD"}},
                 },
                 {
                     "Keys": ["Amazon S3"],
-                    "Metrics": {"UnblendedCost": {"Amount": "45.25", "Unit": "USD"}}
-                }
-            ]
-        }
+                    "Metrics": {"UnblendedCost": {"Amount": "45.25", "Unit": "USD"}},
+                },
+            ],
+        },
     ]
 
+
 @pytest.fixture
-def sample_dataframe():
-    return pd.DataFrame({
-        'month': ['2024-01', '2024-01', '2024-02', '2024-02'],
-        'key': ['AWS Lambda', 'Amazon S3', 'AWS Lambda', 'Amazon S3'],
-        'cost': [100.50, 50.25, 120.75, 45.25]
-    })
+def sample_records():
+    return [
+        {"month": "2024-01", "key": "AWS Lambda", "cost": 100.50},
+        {"month": "2024-01", "key": "Amazon S3", "cost": 50.25},
+        {"month": "2024-02", "key": "AWS Lambda", "cost": 120.75},
+        {"month": "2024-02", "key": "Amazon S3", "cost": 45.25},
+    ]
+
 
 class TestNormalizeServiceName:
-    @pytest.mark.parametrize("input_name,expected", [
-        ("rds", "Amazon Relational Database Service"),
-        ("ec2", "Amazon Elastic Compute Cloud - Compute"),
-        ("s3", "Amazon Simple Storage Service"),
-        ("lambda", "AWS Lambda"),
-        ("unknown_service", "unknown_service"),
-        ("RDS", "Amazon Relational Database Service"),
-        ("Amazon RDS", "Amazon Relational Database Service"),
-    ])
+    @pytest.mark.parametrize(
+        "input_name,expected",
+        [
+            ("rds", "Amazon Relational Database Service"),
+            ("ec2", "Amazon Elastic Compute Cloud - Compute"),
+            ("s3", "Amazon Simple Storage Service"),
+            ("lambda", "AWS Lambda"),
+            ("unknown_service", "unknown_service"),
+            ("RDS", "Amazon Relational Database Service"),
+            ("Amazon RDS", "Amazon Relational Database Service"),
+        ],
+    )
     def test_normalize_service_name(self, input_name, expected):
         assert normalize_service_name(input_name) == expected
 
+
 class TestCreateCostDataframe:
     def test_create_cost_dataframe(self, sample_cost_results):
-        df = create_cost_dataframe(sample_cost_results)
+        records = create_cost_dataframe(sample_cost_results)
 
-        assert len(df) == 4
-        assert list(df.columns) == ['month', 'key', 'cost']
-        assert df['month'].iloc[0] == '2024-01'
-        assert df['cost'].sum() == pytest.approx(316.75)
+        assert len(records) == 4
+        keys = list(records[0].keys())
+        assert set(keys) == {"month", "key", "cost"}
+        months = {r["month"] for r in records}
+        assert "2024-01" in months
+        assert sum(r["cost"] for r in records) == pytest.approx(316.75)
 
     def test_create_cost_dataframe_empty(self):
-        df = create_cost_dataframe([])
-        assert len(df) == 0
-        assert list(df.columns) == ['month', 'key', 'cost']
+        records = create_cost_dataframe([])
+        assert records == []
 
     def test_create_cost_dataframe_with_negligible_costs(self):
-        results = [{
-            "TimePeriod": {"Start": "2024-01-01", "End": "2024-02-01"},
-            "Groups": [
-                {
-                    "Keys": ["AWS Lambda"],
-                    "Metrics": {"UnblendedCost": {"Amount": "0.0000001", "Unit": "USD"}}
-                }
-            ]
-        }]
-        df = create_cost_dataframe(results)
-        assert len(df) == 0
+        results = [
+            {
+                "TimePeriod": {"Start": "2024-01-01", "End": "2024-02-01"},
+                "Groups": [
+                    {
+                        "Keys": ["AWS Lambda"],
+                        "Metrics": {
+                            "UnblendedCost": {"Amount": "0.0000001", "Unit": "USD"}
+                        },
+                    }
+                ],
+            }
+        ]
+        records = create_cost_dataframe(results)
+        assert len(records) == 0
 
     def test_data_transfer_is_included(self):
         """AWS Data Transfer is no longer silently dropped."""
-        results = [{
-            "TimePeriod": {"Start": "2024-01-01", "End": "2024-02-01"},
-            "Groups": [
-                {
-                    "Keys": ["AWS Data Transfer"],
-                    "Metrics": {"UnblendedCost": {"Amount": "42.00", "Unit": "USD"}}
-                }
-            ]
-        }]
-        df = create_cost_dataframe(results)
-        assert "AWS Data Transfer" in df["key"].values
+        results = [
+            {
+                "TimePeriod": {"Start": "2024-01-01", "End": "2024-02-01"},
+                "Groups": [
+                    {
+                        "Keys": ["AWS Data Transfer"],
+                        "Metrics": {
+                            "UnblendedCost": {"Amount": "42.00", "Unit": "USD"}
+                        },
+                    }
+                ],
+            }
+        ]
+        records = create_cost_dataframe(results)
+        assert "AWS Data Transfer" in {r["key"] for r in records}
 
     def test_region_prefix_preserved(self):
         """Usage-type region prefixes are preserved, not stripped/merged."""
-        results = [{
-            "TimePeriod": {"Start": "2024-01-01", "End": "2024-02-01"},
-            "Groups": [
-                {
-                    "Keys": ["USW2-NodeUsage"],
-                    "Metrics": {"UnblendedCost": {"Amount": "10.00", "Unit": "USD"}}
-                }
-            ]
-        }]
-        df = create_cost_dataframe(results)
-        assert "USW2-NodeUsage" in df["key"].values
+        results = [
+            {
+                "TimePeriod": {"Start": "2024-01-01", "End": "2024-02-01"},
+                "Groups": [
+                    {
+                        "Keys": ["USW2-NodeUsage"],
+                        "Metrics": {
+                            "UnblendedCost": {"Amount": "10.00", "Unit": "USD"}
+                        },
+                    }
+                ],
+            }
+        ]
+        records = create_cost_dataframe(results)
+        assert "USW2-NodeUsage" in {r["key"] for r in records}
+
 
 class TestCreateCostPivot:
-    def test_create_cost_pivot(self, sample_dataframe):
-        pivot_df = create_cost_pivot(sample_dataframe)
+    def test_create_cost_pivot(self, sample_records):
+        pivot = create_cost_pivot(sample_records)
 
-        assert 'Account' in pivot_df.columns
-        assert '+/- $' in pivot_df.columns
-        assert '+/- %' in pivot_df.columns
-        # Two services plus a Total row
-        assert len(pivot_df) == 3
-        assert pivot_df.iloc[-1]['Account'] == 'Total'
+        # All records must have an "Account" key.
+        assert all("Account" in rec for rec in pivot)
+        assert all("+/- $" in rec for rec in pivot)
+        assert all("+/- %" in rec for rec in pivot)
+        # Two services plus a Total row.
+        assert len(pivot) == 3
+        assert pivot[-1]["Account"] == "Total"
 
     def test_create_cost_pivot_empty(self):
-        empty_df = pd.DataFrame(columns=['month', 'key', 'cost'])
-        pivot_df = create_cost_pivot(empty_df)
-        assert 'Account' in pivot_df.columns
-        assert 'No data available' in pivot_df.columns
+        pivot = create_cost_pivot([])
+        assert pivot == []
+
+    def test_create_cost_pivot_single_month(self):
+        """Single-month input synthesises a prev-month column with '-'."""
+        records = [{"month": "2024-02", "key": "AWS Lambda", "cost": 9.99}]
+        pivot = create_cost_pivot(records)
+        assert len(pivot) == 2  # one service + Total
+        service_row = pivot[0]
+        assert service_row["Account"] == "AWS Lambda"
+        assert service_row["2024-01"] == "-"
+        assert service_row["2024-02"] == "$9.99"
+        assert service_row["+/- $"] == "-"
+        assert service_row["+/- %"] == "-"
+
+    def test_create_cost_pivot_golden(self):
+        """Verify exact formatting from the golden reference."""
+        records = [
+            {"month": "2026-04", "key": "135549385118", "cost": 420.55},
+            {"month": "2026-05", "key": "135549385118", "cost": 475.37},
+            {"month": "2026-04", "key": "other", "cost": 242.12},
+            {"month": "2026-05", "key": "other", "cost": 279.81},
+        ]
+        pivot = create_cost_pivot(records)
+        # Find the 135549385118 row.
+        row = next(r for r in pivot if r["Account"] == "135549385118")
+        assert row["2026-04"] == "$420.55"
+        assert row["2026-05"] == "$475.37"
+        assert row["+/- $"] == "$54.82"
+        assert row["+/- %"] == "13%"
+        # Total row.
+        total = pivot[-1]
+        assert total["Account"] == "Total"
+        assert total["2026-04"] == "$662.67"
+        assert total["2026-05"] == "$755.18"
+        assert total["+/- $"] == "$92.51"
+        assert total["+/- %"] == "14%"
+
 
 class TestFormatting:
-    @pytest.mark.parametrize("input_val,expected", [
-        (100.50, "$100.50"),
-        (0, "$0.00"),
-        (1000.999, "$1,001.00"),
-        (None, "-"),
-        ("-", "-"),
-    ])
+    @pytest.mark.parametrize(
+        "input_val,expected",
+        [
+            (100.50, "$100.50"),
+            (0, "$0.00"),
+            (1000.999, "$1,001.00"),
+            (None, "-"),
+            ("-", "-"),
+        ],
+    )
     def test_format_currency(self, input_val, expected):
         assert format_currency(input_val) == expected
 
-    @pytest.mark.parametrize("input_val,expected", [
-        (10.0, "10%"),
-        (0, "0%"),
-        (-5.0, "-5%"),
-        (None, "-"),
-        ("-", "-"),
-    ])
+    @pytest.mark.parametrize(
+        "input_val,expected",
+        [
+            (10.0, "10%"),
+            (0, "0%"),
+            (-5.0, "-5%"),
+            (None, "-"),
+            ("-", "-"),
+        ],
+    )
     def test_format_percent(self, input_val, expected):
         assert format_percent(input_val) == expected
 
+
 class TestAWSIntegration:
-    @patch('aws_cost_analysis.cost_analysis.boto3.client')
+    @patch("aws_cost_analysis.cost_analysis.boto3.client")
     def test_get_costs_by_dimension(self, mock_boto3_client):
         # Create mock client
         mock_ce = Mock()
@@ -172,7 +234,7 @@ class TestAWSIntegration:
             "ResultsByTime": [
                 {
                     "TimePeriod": {"Start": "2024-01-01", "End": "2024-02-01"},
-                    "Groups": []
+                    "Groups": [],
                 }
             ]
         }
@@ -223,14 +285,22 @@ class TestCostAlerts:
         """The synthetic Total row must not surface as a service alert."""
         from aws_cost_analysis.cost_alerts import analyze_cost_changes
 
-        pivot = pd.DataFrame(
-            [
-                {"Service": "Amazon RDS", "2024-01": "$100.00", "2024-02": "$200.00",
-                 "+/- $": "$100.00", "+/- %": "100%"},
-                {"Service": "Total", "2024-01": "$100.00", "2024-02": "$200.00",
-                 "+/- $": "$100.00", "+/- %": "100%"},
-            ]
-        )
+        pivot = [
+            {
+                "Service": "Amazon RDS",
+                "2024-01": "$100.00",
+                "2024-02": "$200.00",
+                "+/- $": "$100.00",
+                "+/- %": "100%",
+            },
+            {
+                "Service": "Total",
+                "2024-01": "$100.00",
+                "2024-02": "$200.00",
+                "+/- $": "$100.00",
+                "+/- %": "100%",
+            },
+        ]
         alerts = analyze_cost_changes(pivot, threshold_amount=10, threshold_percent=10)
         services = [a.service for a in alerts]
         assert "Total" not in services

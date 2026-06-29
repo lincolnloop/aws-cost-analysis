@@ -7,7 +7,11 @@ alerts, usage-type breakdowns, and Plotly visualizations.
 ## Install
 
 ```bash
-pip install aws-cost-analysis
+pip install aws-cost-analysis          # core CLI — only boto3 + click + tabulate + python-dateutil
+pip install "aws-cost-analysis[viz]"   # + plotly charts
+pip install "aws-cost-analysis[server]" # + FastAPI / uvicorn web server
+pip install "aws-cost-analysis[mcp]"   # + MCP server
+pip install "aws-cost-analysis[all]"   # everything
 ```
 
 Or run the CLI without installing:
@@ -93,13 +97,15 @@ Exposes `analyze_accounts`, `analyze_services`, `analyze_usage`,
 
 ## Library usage
 
-The analysis functions are importable and return pandas DataFrames — a tidy
-"raw" frame and a formatted month-over-month pivot:
+The analysis functions are importable and return plain Python `list[dict]`
+records — a tidy "raw" list and a formatted month-over-month pivot:
 
 ```python
 from aws_cost_analysis.cost_analysis import analyze_service_costs
 
 raw, pivot = analyze_service_costs(months=6)
+# raw  → [{"month": "2026-04", "key": "AWS Lambda", "cost": 9.99}, ...]
+# pivot → [{"Service": "AWS Lambda", "2026-04": "$9.99", ..., "+/- $": "...", "+/- %": "..."}, ...]
 print(pivot)
 ```
 
@@ -156,5 +162,5 @@ aws_cost_analysis/
 ```
 
 Cost Explorer results flow through `create_cost_dataframe` → `create_cost_pivot`,
-which produces a tidy DataFrame plus a formatted pivot with `+/- $` and `+/- %`
-delta columns and a `Total` row.
+which produces a tidy `list[dict]` of raw records plus a formatted pivot with
+`+/- $` and `+/- %` delta columns and a `Total` row appended last.
