@@ -1,6 +1,6 @@
 # aws-cost-analysis
 
-CLI, web, and MCP tools for analyzing AWS costs across accounts and services.
+CLI and library for analyzing AWS costs across accounts and services.
 Wraps the AWS Cost Explorer API and adds month-over-month pivots, change
 alerts, usage-type breakdowns, and Plotly visualizations.
 
@@ -9,9 +9,6 @@ alerts, usage-type breakdowns, and Plotly visualizations.
 ```bash
 pip install aws-cost-analysis          # core CLI — only boto3 + click + tabulate + python-dateutil
 pip install "aws-cost-analysis[viz]"   # + plotly charts
-pip install "aws-cost-analysis[server]" # + FastAPI / uvicorn web server
-pip install "aws-cost-analysis[mcp]"   # + MCP server
-pip install "aws-cost-analysis[all]"   # everything
 ```
 
 Or run the CLI without installing:
@@ -45,7 +42,7 @@ Required IAM permissions:
 
 - `ce:GetCostAndUsage`
 - `organizations:ListAccounts` (for account-name resolution)
-- `securityhub:GetFindings` (only for the `/findings` endpoint)
+- `securityhub:GetFindings` (only for Security Hub findings)
 
 ## CLI
 
@@ -71,29 +68,6 @@ Common options:
 
 Outputs land in `cost_reports/{AWS_PROFILE}/` with timestamped filenames like
 `account_costs_2m_20260504_171500_pivot.json`.
-
-## Web server
-
-```bash
-aws-cost-server  # binds 0.0.0.0:8000
-```
-
-Endpoints:
-
-- `GET /accounts?months=N&include_current=bool`
-- `GET /services?months=N&include_current=bool`
-- `GET /services/{service}/usage?months=N`
-- `GET /alerts?amount=10&percent=10`
-- `GET /findings?severity=HIGH&days=30`
-
-## MCP server
-
-```bash
-aws-cost-mcp
-```
-
-Exposes `analyze_accounts`, `analyze_services`, `analyze_usage`,
-`analyze_alerts` as tools, plus a `services://list/{months}` resource.
 
 ## Library usage
 
@@ -145,7 +119,7 @@ raw, pivot = analyze_account_costs(months=3, session=session)
 uv sync
 .venv/bin/pytest
 .venv/bin/ruff check aws_cost_analysis tests
-.venv/bin/black aws_cost_analysis tests
+uv run mypy aws_cost_analysis
 ```
 
 ## Architecture
@@ -153,12 +127,10 @@ uv sync
 ```
 aws_cost_analysis/
 ├── billing.py          # Time-period helpers
-├── cost_analysis.py    # Cost Explorer queries + DataFrame shaping
+├── cost_analysis.py    # Cost Explorer queries + data shaping; returns list[dict] records
 ├── cost_alerts.py      # Threshold-based change detection
 ├── findings.py         # Security Hub findings
-├── cli.py              # Click CLI (entry: aws-costs)
-├── server.py           # FastAPI server (entry: aws-cost-server)
-└── mcp.py              # FastMCP server (entry: aws-cost-mcp)
+└── cli.py              # Click CLI (entry: aws-costs)
 ```
 
 Cost Explorer results flow through `create_cost_dataframe` → `create_cost_pivot`,

@@ -9,6 +9,7 @@ import datetime
 from typing import TYPE_CHECKING, Any
 
 import boto3
+from botocore.exceptions import BotoCoreError, ClientError
 from dateutil.relativedelta import relativedelta
 
 from .billing import time_period_month_range
@@ -17,7 +18,7 @@ if TYPE_CHECKING:
     from boto3.session import Session
 
 
-def _client(service_name: str, session: Session | None = None, **kwargs: Any):
+def _client(service_name: str, session: Session | None = None, **kwargs: Any) -> Any:
     """Construct a boto3 client, using ``session`` when provided.
 
     When ``session`` is ``None`` the module-level ``boto3.client`` is used,
@@ -104,7 +105,7 @@ def get_account_names(session: Session | None = None) -> dict[str, str]:
         accounts = organizations.list_accounts()["Accounts"]
         if accounts:
             return {a["Id"]: a["Name"] for a in accounts}
-    except Exception:
+    except (ClientError, BotoCoreError):
         pass
     sts = _client("sts", session)
     account_id = sts.get_caller_identity()["Account"]
@@ -175,7 +176,7 @@ def format_currency(val: float | str | None) -> str:
     if val is None or val == "-":
         return "-"
     try:
-        f = float(val)  # type: ignore[arg-type]
+        f = float(val)
     except (TypeError, ValueError):
         return "-"
     return f"${f:,.2f}"
@@ -186,7 +187,7 @@ def format_percent(val: float | str | None) -> str:
     if val is None or val == "-":
         return "-"
     try:
-        f = float(val)  # type: ignore[arg-type]
+        f = float(val)
     except (TypeError, ValueError):
         return "-"
     return f"{f / 100:.0%}"

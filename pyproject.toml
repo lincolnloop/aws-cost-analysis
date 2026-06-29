@@ -1,13 +1,13 @@
 [project]
 name = "aws-cost-analysis"
-version = "0.4.0"
-description = "CLI, web, and MCP tools for analyzing AWS costs across accounts and services"
+version = "0.5.0"
+description = "CLI and library for analyzing AWS costs across accounts and services"
 readme = "README.md"
 requires-python = ">=3.12"
 authors = [{ name = "Brendan Smith", email = "brendan@lincolnloop.com" }]
 license = "MIT"
 license-files = ["LICENSE"]
-keywords = ["aws", "cost-explorer", "billing", "finops", "mcp"]
+keywords = ["aws", "cost-explorer", "billing", "finops"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
@@ -29,10 +29,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-server = ["fastapi>=0.115", "uvicorn>=0.30"]
-mcp = ["mcp>=1.2"]
 viz = ["plotly>=5.20"]
-all = ["aws-cost-analysis[server,mcp,viz]"]
 
 [project.urls]
 Homepage = "https://github.com/lincolnloop/aws-cost-analysis"
@@ -41,8 +38,6 @@ Issues = "https://github.com/lincolnloop/aws-cost-analysis/issues"
 
 [project.scripts]
 aws-costs = "aws_cost_analysis.cli:cli"
-aws-cost-server = "aws_cost_analysis.server:start_server"
-aws-cost-mcp = "aws_cost_analysis.mcp:run_mcp_server"
 
 [dependency-groups]
 dev = [
@@ -51,7 +46,8 @@ dev = [
     "pytest-mock>=3.14",
     "freezegun>=1.5",
     "ruff>=0.6",
-    "black>=24.0",
+    "mypy>=1.10",
+    "types-tabulate>=0.9",
 ]
 
 [build-system]
@@ -69,16 +65,35 @@ target-version = "py312"
 select = ["E", "F", "B", "W", "I", "N", "UP"]
 ignore = []
 
-[tool.ruff.lint.flake8-bugbear]
-extend-immutable-calls = ["fastapi.Query", "fastapi.Depends", "fastapi.Path", "fastapi.Header"]
-
-[tool.black]
-line-length = 88
-target-version = ["py312"]
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 addopts = "-v --cov=aws_cost_analysis --cov-report=term-missing"
+
+[tool.mypy]
+python_version = "3.12"
+warn_unused_ignores = true
+warn_redundant_casts = true
+disallow_untyped_defs = false
+
+[[tool.mypy.overrides]]
+module = ["plotly.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["boto3"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["boto3.session"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["botocore.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["dateutil.*"]
+ignore_missing_imports = true
