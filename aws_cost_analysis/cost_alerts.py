@@ -20,70 +20,61 @@ class CostAlert:
         return self.change_amount > 0
 
 
-def _parse_currency(s: str) -> float:
-    """Strip formatting and return a float (e.g. ``"$1,234.56"`` → ``1234.56``)."""
-    return float(s.replace("$", "").replace(",", ""))
-
-
-def _parse_percent(s: str) -> float:
-    """Strip formatting and return a float (e.g. ``"13%"`` → ``13.0``)."""
-    return float(s.rstrip("%"))
-
-
 def analyze_cost_changes(
-    pivot: list[dict],
+    records: list[dict],
     threshold_amount: float = 10.0,
     threshold_percent: float = 10.0,
 ) -> list[CostAlert]:
     """Return alerts where both the absolute and percent change exceed thresholds.
 
     Args:
-        pivot: Records produced by ``create_cost_pivot`` (``list[dict]``).
+        records: Raw cost records produced by ``create_cost_dataframe`` —
+            each dict has keys ``month`` (``"YYYY-MM"``), ``key`` (service
+            name), and ``cost`` (float).
         threshold_amount: Minimum absolute dollar change to trigger an alert.
         threshold_percent: Minimum percent change to trigger an alert.
 
     Returns:
         Alerts sorted by absolute change amount descending.
     """
+    # Collect all months per key: {key: {month: cost}}
+    key_months: dict[str, dict[str, float]] = {}
+    for row in records:
+        key = row["key"]
+        month = row["month"]
+        cost = float(row["cost"])
+        if key not in key_months:
+            key_months[key] = {}
+        key_months[key][month] = key_months[key].get(month, 0.0) + cost
+
     alerts: list[CostAlert] = []
-
-    for row in pivot:
-        # Identify the label column ("Service" or "Account").
-        label = row.get("Service", row.get("Account"))
-
-        # Skip the synthetic Total summary row.
-        if label == "Total":
+    for key, month_costs in key_months.items():
+        sorted_months = sorted(month_costs)
+        if len(sorted_months) < 2:
             continue
 
-        # Skip entries with missing data.
-        if "-" in (row["+/- $"], row["+/- %"]):
+        prev = month_costs[sorted_months[0]]
+        curr = month_costs[sorted_months[-1]]
+
+        if not prev:
             continue
 
-        change_amount = _parse_currency(row["+/- $"])
-        change_percent = _parse_percent(row["+/- %"])
+        change_amount = curr - prev
+        change_percent = (curr - prev) / prev * 100
 
-        if not (
+        if (
             abs(change_amount) >= threshold_amount
             and abs(change_percent) >= threshold_percent
         ):
-            continue
-
-        # Identify month columns: everything that is not the label, "+/- $", "+/- %".
-        skip_keys = {"+/- $", "+/- %", "Service", "Account"}
-        month_cols = [k for k in row if k not in skip_keys]
-
-        prev_cost = _parse_currency(row[month_cols[0]])
-        curr_cost = _parse_currency(row[month_cols[-1]])
-
-        alerts.append(
-            CostAlert(
-                service=label,
-                prev_cost=prev_cost,
-                curr_cost=curr_cost,
-                change_amount=change_amount,
-                change_percent=change_percent,
+            alerts.append(
+                CostAlert(
+                    service=key,
+                    prev_cost=prev,
+                    curr_cost=curr,
+                    change_amount=change_amount,
+                    change_percent=change_percent,
+                )
             )
-        )
 
     return sorted(alerts, key=lambda x: abs(x.change_amount), reverse=True)
 

@@ -2,16 +2,20 @@
 from __future__ import annotations
 
 import csv
+import functools
 import io
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from os import environ
 from pathlib import Path
+from typing import Any
 
 import boto3
 import click
+from botocore.exceptions import BotoCoreError, ClientError, NoCredentialsError
 from tabulate import tabulate
 
 from . import cost_alerts
@@ -44,6 +48,25 @@ class CliConfig:
         profile_dir = self.output_dir / self.profile
         profile_dir.mkdir(exist_ok=True)
         return profile_dir
+
+
+def _handle_aws_errors[F: Callable[..., Any]](f: F) -> F:
+    """Decorator that converts AWS/botocore exceptions to clean ClickExceptions."""
+
+    @functools.wraps(f)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return f(*args, **kwargs)
+        except NoCredentialsError as exc:
+            raise click.ClickException(f"AWS credentials not found: {exc}") from exc
+        except ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code", "Unknown")
+            msg = exc.response.get("Error", {}).get("Message", str(exc))
+            raise click.ClickException(f"AWS error [{code}]: {msg}") from exc
+        except BotoCoreError as exc:
+            raise click.ClickException(f"AWS error: {exc}") from exc
+
+    return wrapper  # type: ignore[return-value]
 
 
 def _timestamped_path(base_path: Path, prefix: str) -> Path:
@@ -101,7 +124,7 @@ def _write_outputs(
             _write_csv(pivot, f"{base_path}_pivot.tsv", delimiter="\t")
 
 
-def _format_options(f):
+def _format_options[F: Callable[..., Any]](f: F) -> F:
     """Decorator bundling --format / --table / --include-current."""
     f = click.option("--include-current", is_flag=True, help="Include current month")(f)
     f = click.option("--table", is_flag=True, help="Display in terminal as a table")(f)
@@ -163,6 +186,7 @@ def cli(
     help="Print pivot as CSV for spreadsheet import",
 )
 @click.pass_context
+@_handle_aws_errors
 def analyze_accounts(
     ctx: click.Context,
     months: int,
@@ -196,6 +220,7 @@ def analyze_accounts(
 @cli.command()
 @_format_options
 @click.pass_context
+@_handle_aws_errors
 def analyze_services(
     ctx: click.Context,
     months: int,
@@ -222,11 +247,12 @@ def analyze_services(
 @click.option("--amount", default=10.0, type=float, help="Minimum dollar change")
 @click.option("--percent", default=10.0, type=float, help="Minimum percent change")
 @click.pass_context
+@_handle_aws_errors
 def analyze_alerts(ctx: click.Context, amount: float, percent: float) -> None:
     """Analyze recent cost data for concerning changes."""
-    _, service_pivot = ca.analyze_service_costs(months=2, session=ctx.obj["session"])
+    raw, _ = ca.analyze_service_costs(months=2, session=ctx.obj["session"])
     alerts = cost_alerts.analyze_cost_changes(
-        service_pivot,
+        raw,
         threshold_amount=amount,
         threshold_percent=percent,
     )
@@ -244,6 +270,7 @@ def analyze_alerts(ctx: click.Context, amount: float, percent: float) -> None:
 @click.argument("service")
 @_format_options
 @click.pass_context
+@_handle_aws_errors
 def analyze_usage(
     ctx: click.Context,
     service: str,
@@ -272,6 +299,7 @@ def analyze_usage(
 @click.argument("service")
 @_format_options
 @click.pass_context
+@_handle_aws_errors
 def analyze_usage_types(
     ctx: click.Context,
     service: str,
@@ -298,6 +326,7 @@ def analyze_usage_types(
 
 @cli.command()
 @click.pass_context
+@_handle_aws_errors
 def list_available_services(ctx: click.Context) -> None:
     """List all AWS services with costs in the most recent billing period."""
     services = ca.list_services(session=ctx.obj["session"])

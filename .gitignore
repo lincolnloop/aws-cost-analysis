@@ -55,4 +55,9 @@ coverage.xml
 logs/
 
 # Cost Reports
-cost_reports/ 
+cost_reports/
+
+# Agent / editor local tooling
+.agentctl/
+.claude/
+.cursor/ 

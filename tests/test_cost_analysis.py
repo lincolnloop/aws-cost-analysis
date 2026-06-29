@@ -281,30 +281,62 @@ class TestSessionInjection:
 
 
 class TestCostAlerts:
-    def test_total_row_excluded(self):
-        """The synthetic Total row must not surface as a service alert."""
+    def test_alert_on_raw_records(self):
+        """analyze_cost_changes works on raw numeric records."""
         from aws_cost_analysis.cost_alerts import analyze_cost_changes
 
-        pivot = [
-            {
-                "Service": "Amazon RDS",
-                "2024-01": "$100.00",
-                "2024-02": "$200.00",
-                "+/- $": "$100.00",
-                "+/- %": "100%",
-            },
-            {
-                "Service": "Total",
-                "2024-01": "$100.00",
-                "2024-02": "$200.00",
-                "+/- $": "$100.00",
-                "+/- %": "100%",
-            },
+        records = [
+            {"month": "2024-01", "key": "Amazon RDS", "cost": 100.0},
+            {"month": "2024-02", "key": "Amazon RDS", "cost": 200.0},
         ]
-        alerts = analyze_cost_changes(pivot, threshold_amount=10, threshold_percent=10)
-        services = [a.service for a in alerts]
-        assert "Total" not in services
-        assert "Amazon RDS" in services
+        alerts = analyze_cost_changes(
+            records, threshold_amount=10, threshold_percent=10
+        )
+        assert len(alerts) == 1
+        assert alerts[0].service == "Amazon RDS"
+        assert alerts[0].prev_cost == 100.0
+        assert alerts[0].curr_cost == 200.0
+        assert alerts[0].change_amount == pytest.approx(100.0)
+        assert alerts[0].change_percent == pytest.approx(100.0)
+
+    def test_below_threshold_not_alerted(self):
+        """Records below both thresholds produce no alerts."""
+        from aws_cost_analysis.cost_alerts import analyze_cost_changes
+
+        records = [
+            {"month": "2024-01", "key": "Amazon S3", "cost": 5.0},
+            {"month": "2024-02", "key": "Amazon S3", "cost": 5.50},
+        ]
+        alerts = analyze_cost_changes(
+            records, threshold_amount=10, threshold_percent=10
+        )
+        assert alerts == []
+
+    def test_single_month_key_skipped(self):
+        """A key with only one month present is skipped."""
+        from aws_cost_analysis.cost_alerts import analyze_cost_changes
+
+        records = [
+            {"month": "2024-01", "key": "AWS Lambda", "cost": 500.0},
+        ]
+        alerts = analyze_cost_changes(records, threshold_amount=1, threshold_percent=1)
+        assert alerts == []
+
+    def test_sorted_by_change_amount_descending(self):
+        """Alerts are sorted by absolute change descending."""
+        from aws_cost_analysis.cost_alerts import analyze_cost_changes
+
+        records = [
+            {"month": "2024-01", "key": "A", "cost": 100.0},
+            {"month": "2024-02", "key": "A", "cost": 150.0},
+            {"month": "2024-01", "key": "B", "cost": 100.0},
+            {"month": "2024-02", "key": "B", "cost": 300.0},
+        ]
+        alerts = analyze_cost_changes(
+            records, threshold_amount=10, threshold_percent=10
+        )
+        assert alerts[0].service == "B"
+        assert alerts[1].service == "A"
 
 
 class TestFindings:
