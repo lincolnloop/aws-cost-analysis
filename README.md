@@ -12,15 +12,15 @@ The core install is intentionally lightweight — only `boto3`, `click`,
 From a tagged release on GitHub:
 
 ```bash
-pip install "git+https://github.com/lincolnloop/aws-cost-analysis@v0.5.0"
+pip install "git+https://github.com/lincolnloop/aws-cost-analysis@v0.6.0"
 # with chart export:
-pip install "aws-cost-analysis[viz] @ git+https://github.com/lincolnloop/aws-cost-analysis@v0.5.0"
+pip install "aws-cost-analysis[viz] @ git+https://github.com/lincolnloop/aws-cost-analysis@v0.6.0"
 ```
 
 Or run the CLI without installing it:
 
 ```bash
-uvx --from "git+https://github.com/lincolnloop/aws-cost-analysis@v0.5.0" \
+uvx --from "git+https://github.com/lincolnloop/aws-cost-analysis@v0.6.0" \
   aws-costs analyze-services --months 3 --table
 ```
 
@@ -49,7 +49,6 @@ Required IAM permissions:
 
 - `ce:GetCostAndUsage`
 - `organizations:ListAccounts` (for account-name resolution)
-- `securityhub:GetFindings` (only for Security Hub findings)
 
 ## CLI
 
@@ -117,8 +116,7 @@ session = boto3.Session(
 raw, pivot = analyze_account_costs(months=3, session=session)
 ```
 
-`get_findings(...)` (Security Hub) and `list_services(...)` accept the same
-`session` keyword.
+`list_services(...)` accepts the same `session` keyword.
 
 ## Development
 
@@ -136,16 +134,12 @@ aws_cost_analysis/
 ├── billing.py          # Time-period helpers
 ├── cost_analysis.py    # Cost Explorer queries + data shaping; returns list[dict] records
 ├── cost_alerts.py      # Threshold-based change detection
-├── findings.py         # Security Hub findings
 └── cli.py              # Click CLI (entry: aws-costs)
 ```
 
 Cost Explorer results flow through `create_cost_dataframe` → `create_cost_pivot`,
 which produces a tidy `list[dict]` of raw records plus a formatted pivot with
 `+/- $` and `+/- %` delta columns and a `Total` row appended last.
-
-Security Hub findings (`get_findings`) are exposed as a library function only —
-there is no CLI command for them.
 
 ## License
 

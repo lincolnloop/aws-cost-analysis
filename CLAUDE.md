@@ -37,7 +37,6 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **cost_analysis.py** - Core AWS Cost Explorer integration, data processing, and visualization; returns `list[dict]` records
 - **billing.py** - Billing period calculations and time range utilities
 - **cost_alerts.py** - Cost change detection and alerting logic (operates on raw numeric records)
-- **findings.py** - Security Hub findings
 
 ### Data Flow
 1. CLI commands invoke cost_analysis functions

@@ -1,6 +1,6 @@
 [project]
 name = "aws-cost-analysis"
-version = "0.5.0"
+version = "0.6.0"
 description = "CLI and library for analyzing AWS costs across accounts and services"
 readme = "README.md"
 requires-python = ">=3.12"
