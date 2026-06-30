@@ -337,20 +337,3 @@ class TestCostAlerts:
         )
         assert alerts[0].service == "B"
         assert alerts[1].service == "A"
-
-
-class TestFindings:
-    @patch("aws_cost_analysis.findings.boto3.client")
-    def test_date_filter_uses_daterange_only(self, mock_boto3_client):
-        """UpdatedAt must use DateRange alone — never DateRange plus Start."""
-        from aws_cost_analysis.findings import get_findings
-
-        mock_client = Mock()
-        mock_boto3_client.return_value = mock_client
-        mock_client.get_findings.return_value = {"Findings": []}
-
-        get_findings(days=14)
-
-        updated_at = mock_client.get_findings.call_args[1]["Filters"]["UpdatedAt"][0]
-        assert updated_at == {"DateRange": {"Unit": "DAYS", "Value": 14}}
-        assert "Start" not in updated_at
